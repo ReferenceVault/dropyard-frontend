@@ -1,0 +1,83 @@
+/* ────────────────────────────────────────────────────────────────────────
+   The seller's My items sign (SellerDropSign.jsx). Everything that makes it
+   a cardboard sign (texture, tape, Caveat title, stickers, dashed divider,
+   the dark price tag) is the buyer sign's own .dy-kraft-* styles in
+   app/globals.css; this file only lays it out for the seller's column:
+   straight (no tilt), full width, the seller's lines between the countdown
+   and the tag, and the closing-time price tools. Container queries, so the
+   layout follows the content column (beside the sidebar), not the window.
+   Colours, all WCAG AA on the board's darkest stripe (≈#D9B887):
+   line #3B2410 (7.7:1), sub #5A3D1C (5.3:1), closing line #8E2014 (4.6:1+).
+   ──────────────────────────────────────────────────────────────────────── */
+
+/* The top margin leaves the tape room above the board (off the tab bar's line). */
+.dy-sds { container-type: inline-size; max-width: none; margin: 10px 0 18px; transform: none; }
+/* The tape stays on the board's corners, inside the column. */
+.dy-sds::before { left: -6px; }
+.dy-sds::after { right: -6px; }
+
+.dy-sds .dy-sds__board { flex-wrap: nowrap; gap: 18px 22px; min-height: 96px; padding: 16px 16px 16px 28px; }
+.dy-sds .dy-sds__clock { display: flex; align-items: center; gap: 16px; flex: none; }
+.dy-sds .dy-sds__hand { font-size: 26px; }
+/* Basis 0: the lines take the room that's left, so they never push the tag
+   onto a new row (the board wraps when the price tools are shown). */
+.dy-sds .dy-sds__text { flex: 1 1 0; min-width: 0; gap: 3px; padding-left: 22px; border-left: 2px dashed rgba(90, 55, 15, 0.3); }
+.dy-sds .dy-sds__spacer { display: none; }
+.dy-sds__line { margin: 0; font-size: 16px; font-weight: 700; line-height: 1.35; color: #3B2410; text-wrap: pretty; }
+.dy-sds__sub { margin: 0; font-size: 14px; font-weight: 500; line-height: 1.45; color: #5A3D1C; text-wrap: pretty; }
+.dy-sds--closing .dy-sds__line { color: #8E2014; }
+.dy-sds .dy-sds__tag { flex: none; width: auto; margin-left: 0; }
+
+/* Closing time: the price tools on their own row along the bottom. */
+.dy-sds__tools { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 12px; border-top: 2px dashed rgba(90, 55, 15, 0.3); }
+.dy-sds__tools-label { margin-right: 4px; font-size: 11.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: #5A3D1C; }
+.dy-sds .dy-sds__board:has(.dy-sds__tools) { flex-wrap: wrap; }
+.dy-sds-tool {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 40px; padding: 0 16px; border-radius: 999px;
+  border: 1.5px solid rgba(90, 55, 15, 0.45); background: #FFF5E6; color: #3B2410;
+  font: 700 14px/1 var(--font-instrument-sans), sans-serif; white-space: nowrap; cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+.dy-sds-tool--dark { border-color: #3B2410; background: #3B2410; color: #FFE7C2; }
+@media (hover: hover) {
+  .dy-sds-tool:hover { background: #FBE6C8; }
+  .dy-sds-tool--dark:hover { background: #2A190A; }
+}
+.dy-sds-tool:focus-visible { outline: 3px solid #F99605; outline-offset: 2px; }
+.dy-sds-tool:disabled { cursor: not-allowed; opacity: 0.55; }
+/* The custom-percent field: the pill holds the ring (.dy-pct-field rules). */
+.dy-sds-pct { display: inline-flex; align-items: center; gap: 4px; min-height: 40px; padding: 0 4px 0 12px; border-radius: 999px; border: 1.5px solid #3B2410; background: #FFF5E6; }
+.dy-sds-pct:focus-within { outline: 3px solid #F99605; outline-offset: 2px; }
+.dy-sds-pct input { width: 34px; padding: 4px 2px; border: 0; outline: none; background: transparent; color: #3B2410; font: 700 14px/1 var(--font-instrument-sans), sans-serif; text-align: right; }
+.dy-sds-pct__unit { font: 700 14px/1 var(--font-instrument-sans), sans-serif; color: #3B2410; }
+.dy-sds-pct .dy-sds-tool { min-height: 32px; padding: 0 12px; font-size: 13px; }
+.dy-sds-pct__cancel { width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: #5A3D1C; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.dy-sds-pct__cancel:focus-visible { outline: 3px solid #F99605; outline-offset: 1px; }
+
+/* A medium column: the countdown on top, the lines under it, the tag at the end. */
+@container (max-width: 879px) {
+  .dy-sds .dy-sds__board { flex-wrap: wrap; padding: 16px 16px 16px 22px; }
+  .dy-sds .dy-sds__text { flex: 1 1 100%; order: 2; padding: 12px 0 0; border-left: 0; border-top: 2px dashed rgba(90, 55, 15, 0.3); }
+  .dy-sds .dy-sds__spacer { display: block; flex: 1; order: 1; }
+  .dy-sds .dy-sds__tag { order: 1; }
+  .dy-sds .dy-sds__clock { order: 0; }
+  .dy-sds__tools { order: 3; }
+}
+/* A phone column: the title over the stickers, the tag across the board. */
+@container (max-width: 559px) {
+  .dy-sds .dy-sds__board { padding: 14px 14px 14px 18px; gap: 12px; }
+  .dy-sds .dy-sds__clock { flex: 1 1 100%; min-width: 0; flex-wrap: wrap; gap: 8px 14px; }
+  .dy-sds .dy-sds__spacer { display: none; }
+  .dy-sds .dy-sds__tag { order: 4; width: 100%; }
+  .dy-sds__line { font-size: 15px; }
+  .dy-sds__sub { font-size: 13.5px; }
+}
+@container (max-width: 299px) {
+  .dy-sds .dy-sds__hand { font-size: 24px; }
+  .dy-sds .dy-kraft-sticker { width: 48px; height: 48px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dy-sds .dy-kraft-remind, .dy-sds-tool { transition: none; }
+}

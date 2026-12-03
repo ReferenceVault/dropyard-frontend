@@ -5,6 +5,8 @@ import Link from "next/link";
 import { apiRequest, uploadItemPhoto } from "@/lib/api";
 import { wholeAmountText, decimalAmountText, offerAmountProblem } from "@/lib/amountInput";
 import { useSocket, useSocketEvent } from "@/context/SocketContext";
+import { useClaimsVersion } from "@/context/useClaimsVersion";
+import { requestClaimsRefresh } from "@/lib/claimSync";
 import { useNotifications, useRoleConversations } from "@/context/NotificationsContext";
 import { NotificationBell } from "@/components/notifications/NotificationBell";
 import { ChatEmojiTray } from "@/components/ChatEmojiTray";
@@ -27,7 +29,7 @@ import { ThreadMenu } from "@/components/messages/ThreadMenu";
 import { ReportDialog } from "@/components/messages/ReportDialog";
 import { useThreadAutoScroll, NewMessagesPill } from "@/components/messages/useThreadAutoScroll";
 import { ThreadEmptyState, matchesOpenTarget, conversationFromUrl } from "@/components/messages/ThreadEmptyState";
-import { claimPill, isLiveClaim, pickupWhen } from "@/components/messages/claimStatus";
+import { claimPill, isLiveClaim, pickupWhen, tidyPickupTime, savedPickupAt, savedPickupText, sameTorontoDay } from "@/components/messages/claimStatus";
 import { inboxTime, messageTime, previewText, withDaySeparators } from "@/components/messages/format";
 import { CategorySelect } from "@/components/CategorySelect";
 import { CATEGORIES, categoryFor, categoryLabel, categoryEmoji, categoryValueFromLabel } from "@/lib/categories";
@@ -36,13 +38,15 @@ import { useDropCycle } from "@/context/DropCycleContext";
 import { formatPickupDateList, formatPickupDateLong } from "@/lib/pickupDates";
 import { PICKUP_WINDOWS, selectedPickupWindows } from "@/lib/pickupWindows";
 import {
-  dropCloseMoment,
   nextDropMoment,
   toSellerOverviewPhase,
   formatCompactCountdown,
   dropOpenDay,
   dropOpenHour,
   dropOpenHourCompact,
+  dropDayOf,
+  dropTimeOf,
+  hoursSinceLastDropClose,
 } from "@/lib/dropCycle";
 import { submitSubmission, isValidEmail } from "@/lib/submissions";
 import {
@@ -56,7 +60,7 @@ import {
 } from "@/lib/barrhaven";
 import {
   Camera, X, Check, ChevronRight, ChevronLeft, ChevronDown, Sparkles, Zap,
-  MessageCircle, Package, Eye, ArrowRight, User, Clock, Calendar,
+  MessageCircle, Package, Eye, ArrowRight, User, Calendar,
   CheckCircle, MapPin, LayoutGrid, Box, DollarSign, ClipboardList,
   MessageSquare, Plus, Truck, History, ArrowLeft, Shield, Tag, TrendingDown,
   Home, Heart, Mail, Info, Lock, CreditCard, Banknote, Upload, RefreshCw,
@@ -67,6 +71,10 @@ import {
 import { Pencil, Trash2, CalendarClock, UserX, Undo2, FileDown, HelpCircle, ShoppingCart, PanelLeft } from "lucide-react";
 import { ItemActionsMenu } from "@/components/inventory/ItemActionsMenu";
 import { ClaimCardFrame, PriceTag } from "@/components/inventory/ClaimCardParts";
+import { SellerDropSign } from "@/components/inventory/SellerDropSign";
+import { FilterTag } from "@/components/inventory/FilterTag";
+import { signState } from "@/components/inventory/sellerDropSignCopy";
+import { useDropSchedule } from "@/components/home/useDropSchedule";
 import { ReviewForm } from "@/components/reviews/ReviewForm";
 import { copyText, openShareWindow, shareLinks } from "@/lib/share";
 import { SellerOverview } from "@/components/seller-overview/SellerOverview";
@@ -131,9 +139,6 @@ const C = {
   aiLight:   "#F5F3FF",
   aiBorder:  "#DDD6FE",
 };
-// Hover / pressed wash for the white banner pills (.dy-banner-pill): light
-// enough that the label (amberDeep / greenDeep / claret) keeps 4.5:1.
-const PILL_TINT = { amber: "#FFF2DF", green: "#EEF6EC", claret: "#FEF4F3" };
 const F = {
   head: 'var(--font-instrument-sans), -apple-system, BlinkMacSystemFont, sans-serif',
   body: 'var(--font-instrument-sans), -apple-system, BlinkMacSystemFont, sans-serif',
@@ -1420,6 +1425,11 @@ function Overview({ onNav, user, sellerItems = null, accessToken = null, goToIte
   const firstName = user?.firstName || (user?.name ? user.name.split(/\s+/)[0] : "there");
 
   // What the share sheet lists: live items on the Shelf or in the Drop.
+  // Who bought each item awaiting pickup ("Sold to Sarah M." on the
+  // Overview's pickup rows): from the same items My items lists.
+  const overviewBuyerNames = Object.fromEntries((Array.isArray(sellerItems) ? sellerItems : [])
+    .filter((i) => i && i.activeClaim && i.activeClaim.status === "ACCEPTED" && i.activeClaim.buyer && i.activeClaim.buyer.name)
+    .map((i) => [i.id, i.activeClaim.buyer.name]));
   const shareItems = (Array.isArray(sellerItems) ? sellerItems : [])
     .filter((i) => i && i.status === "LIVE" && (i.placement === "DROP" || i.placement === "SHELF"))
     .map((i) => ({ id: i.id, t: i.title, price: i.price, layer: i.placement === "DROP" ? "drop" : "shelf", isBundle: !!i.isBundle, bundleContents: Array.isArray(i.bundleContents) ? i.bundleContents : [] }));
@@ -1443,6 +1453,7 @@ function Overview({ onNav, user, sellerItems = null, accessToken = null, goToIte
         firstName={firstName}
         accessToken={accessToken}
         refreshKey={refreshKey}
+        buyerNames={overviewBuyerNames}
         actions={{
           listItem: () => onNav("add-manual"),
           share: shareItems.length > 0 ? () => setShowShare(true) : null,
@@ -2941,29 +2952,36 @@ function ManualItemForm({ onDone, onBack, onGoToItems, onGoToSettings = null, on
 
 /* ============================== MY ITEMS ============================== */
 /* ========= INVENTORY SUB-TABS (shared header for Items/Claims/Pickups) ========= */
-function InventoryTabs({ activeView, onNav, accessToken = null }) {
+function InventoryTabs({ activeView, onNav, accessToken = null, onAcceptedClaims = null }) {
   const { isMobile } = useViewport();
+  // My items reads the accepted claims fetched below for each card's saved
+  // pickup time (pickupAt), so the list needs no request of its own. A ref,
+  // so a new callback never refetches.
+  const onAcceptedRef = useRef(onAcceptedClaims);
+  onAcceptedRef.current = onAcceptedClaims;
 
   // My items badge (it was the Orders tab's): offers awaiting the seller
-  // (PROPOSED claims the buyer set last) + pickups pending (ACCEPTED). Fetched
+  // (PROPOSED claims the buyer set last) + pickups awaited (ACCEPTED). Fetched
   // here so every inventory tab shows the same number; the subtitle spells
-  // the breakdown out ("1 claim needs your response · 1 pickup pending") so the badge
+  // the breakdown out ("1 claim needs your response · 1 awaiting pickup") so the badge
   // is never ambiguous.
   const [ordersPending, setOrdersPending] = useState(0);
   const [ordersPickups, setOrdersPickups] = useState(0);
   const [ordersUrgent, setOrdersUrgent] = useState(0);
   const ordersCount = ordersPending + ordersPickups;
-  const [ordersTick, setOrdersTick] = useState(0);
-  useSocketEvent("claim:new",     () => setOrdersTick(t => t + 1));
-  useSocketEvent("claim:updated", () => setOrdersTick(t => t + 1));
+  // Refetched whenever a claim changes: the seller's own action anywhere
+  // (My items, the Messages banner, a pickup), the buyer's, a returning tab,
+  // or the poll while an offer or pickup is open and the socket is down
+  // (lib/claimSync).
+  const claimsVersion = useClaimsVersion({ active: ordersCount > 0 });
   useEffect(() => {
     if (!accessToken) { setOrdersPending(0); setOrdersPickups(0); setOrdersUrgent(0); return; }
     let cancelled = false;
     // Both statuses are requested explicitly — an unfiltered /incoming also
     // returns terminal claims (DECLINED, EXPIRED, PICKED_UP). See BUG-090.
     Promise.all([
-      apiRequest("/api/claims/incoming?status=PROPOSED", { token: accessToken }).catch(() => null),
-      apiRequest("/api/claims/incoming?status=ACCEPTED", { token: accessToken }).catch(() => null),
+      apiRequest("/api/claims/incoming?status=PROPOSED", { token: accessToken, dedupe: true }).catch(() => null),
+      apiRequest("/api/claims/incoming?status=ACCEPTED", { token: accessToken, dedupe: true }).catch(() => null),
     ]).then(([proposed, accepted]) => {
       if (cancelled) return;
       // A failed leg yields null, not []; skip the update rather than
@@ -2974,14 +2992,15 @@ function InventoryTabs({ activeView, onNav, accessToken = null }) {
       // Offers awaiting the seller (not counters waiting on the buyer).
       setOrdersPending(pending.filter((c) => c && c.lastAmountBy !== c.sellerId).length);
       setOrdersPickups(pickups.length);
+      if (accepted && onAcceptedRef.current) onAcceptedRef.current(pickups);
       // Urgent = needs the seller today: every pending claim is waiting on an
       // answer, plus any pickup scheduled for today (the same rule as the
-      // Claimed · pickup pending → Today filter).
+      // Awaiting pickup → Today filter).
       const dueToday = pickups.filter((c) => pickupWhen(c?.pickupSlot, { since: c?.createdAt }).kind === "today").length;
       setOrdersUrgent(pending.filter((c) => c && c.lastAmountBy !== c.sellerId).length + dueToday);
     });
     return () => { cancelled = true; };
-  }, [accessToken, activeView, ordersTick]);
+  }, [accessToken, activeView, claimsVersion]);
 
   // Unanswered-question badge. Fetched here rather than threaded from each
   // parent view so the count is identical on every inventory tab. Gated on
@@ -3005,7 +3024,7 @@ function InventoryTabs({ activeView, onNav, accessToken = null }) {
   // before it was folded into My items).
   const ordersBreakdown = [
     ordersPending > 0 && (ordersPending === 1 ? "1 claim needs your response" : ordersPending + " claims need your response"),
-    ordersPickups > 0 && (ordersPickups === 1 ? "1 pickup pending" : ordersPickups + " pickups pending"),
+    ordersPickups > 0 && (ordersPickups + " awaiting pickup"),
   ].filter(Boolean);
 
   const tabs = [
@@ -3222,8 +3241,10 @@ function QuestionsView({ onNav, accessToken = null, onQuestionsChanged = null })
   );
 }
 
-function ClosingTimeBanner({ counts, onDiscount }) {
-  const { isMobile } = useViewport();
+// The closing-time price tools, on the My items sign's last-call face
+// (SellerDropSign): drop every unsold item's price by 10, 25 or 50%, or a
+// custom 1–95%. "Make free" stays on each item's menu.
+function ClosingPriceTools({ onDiscount }) {
   const [showCustom, setShowCustom] = useState(false);
   const [custom, setCustom] = useState("20");
   // 1–95%. Empty or out of range: Apply is disabled and the hint says why. It
@@ -3236,67 +3257,18 @@ function ClosingTimeBanner({ counts, onDiscount }) {
     onDiscount(customPct); setShowCustom(false);
   }
   return (
-    <div style={{
-      padding: isMobile ? "16px 18px" : "18px 22px", borderRadius: isMobile ? 16 : 18,
-      background: "linear-gradient(135deg, " + C.claretMist + " 0%, " + C.paper + " 75%)",
-      border: "1px solid " + C.claret + "30",
-      boxShadow: "0 4px 16px rgba(31,29,25,0.08), inset 0 1px 0 rgba(255,255,255,0.7)",
-      marginBottom: 14,
-      display: "flex", flexDirection: "column", gap: 12,
-      position: "relative", overflow: "hidden",
-    }}>
-      <div style={{ position: "absolute", top: -50, right: -20, width: 160, height: 160, borderRadius: "50%", background: "radial-gradient(circle, " + C.claret + "18 0%, transparent 70%)", pointerEvents: "none" }}/>
-      <div style={{ display: "flex", alignItems: isMobile ? "flex-start" : "center", gap: isMobile ? 12 : 14, position: "relative" }}>
-        <div style={{
-          width: isMobile ? 40 : 46, height: isMobile ? 40 : 46, borderRadius: isMobile ? 12 : 13,
-          background: "linear-gradient(180deg, " + C.claret + " 0%, #A8281C 100%)",
-          display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0,
-          boxShadow: "0 3px 10px " + C.claret + "55",
-        }}>
-          <Clock size={isMobile ? 17 : 20} style={{ color: "#fff" }} strokeWidth={2.4}/>
-        </div>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <p style={{ fontFamily: F.head, fontSize: isMobile ? 14 : 15, fontWeight: 900, color: C.claret, marginBottom: 3, letterSpacing: "-0.015em" }}>Closing time · last call for the Drop</p>
-          <p style={{ fontFamily: F.body, fontSize: 12, fontWeight: 600, color: C.mink, lineHeight: 1.5 }}>
-            <span style={{ color: C.ink, fontWeight: 700 }}>{counts.live} items</span> still unsold — drop prices in bulk below, or use the &ldquo;Make free&rdquo; action on individual items before they return to the Shelf.
-          </p>
-        </div>
-      </div>
-
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", paddingTop: 2, position: "relative" }}>
-        <span style={{ fontFamily: F.head, fontSize: 11, fontWeight: 800, color: C.mink, letterSpacing: "0.08em", textTransform: "uppercase" }}>Drop price by</span>
-        {[10, 25, 50].map(p => (
-          <button key={p} onClick={() => onDiscount(p)} style={{
-            padding: "9px 16px", borderRadius: 999, border: "none", cursor: "pointer",
-            fontFamily: F.head, fontSize: 12, fontWeight: 800, letterSpacing: "-0.005em",
-            background: "linear-gradient(180deg, " + C.claret + " 0%, #A8281C 100%)",
-            color: "#fff",
-            boxShadow: "0 2px 0 #A8281C",
-            display: "inline-flex", alignItems: "center", gap: 5,
-          }}>
-            <TrendingDown size={12} strokeWidth={2.4}/> {p}%
-          </button>
-        ))}
-        {!showCustom ? (
-          <button onClick={() => setShowCustom(true)} className="dy-banner-pill" style={{
-            "--pill-edge": C.claret, "--pill-tint": PILL_TINT.claret,
-            padding: "9px 16px", borderRadius: 999,
-            cursor: "pointer", fontFamily: F.head, fontSize: 12, fontWeight: 800,
-            color: C.claret,
-          }}>
-            Custom %
-          </button>
-        ) : (
-          <>
-          {/* The ring for the percent field is on this pill (see
-              .dy-pct-field), so it wraps the whole field, not just the
-              narrow input inside it. */}
-          <div className="dy-pct-field" style={{
-            "--pill-edge": C.claret,
-            display: "inline-flex", alignItems: "center", gap: 4,
-            padding: "3px 6px", borderRadius: 999,
-            border: "1.5px solid " + C.claret, background: C.paper,
-          }}>
+    <>
+      <span className="dy-sds__tools-label" id={customHintId + "-label"}>Drop prices by</span>
+      {[10, 25, 50].map(p => (
+        <button key={p} type="button" onClick={() => onDiscount(p)} className="dy-sds-tool dy-sds-tool--dark" aria-describedby={customHintId + "-label"}>
+          <TrendingDown size={14} strokeWidth={2.4} aria-hidden="true"/> {p}%
+        </button>
+      ))}
+      {!showCustom ? (
+        <button type="button" onClick={() => setShowCustom(true)} className="dy-sds-tool">Custom %</button>
+      ) : (
+        <>
+          <div className="dy-sds-pct">
             <input
               type="text" inputMode="numeric" autoFocus autoComplete="off"
               aria-label="Custom discount, percent"
@@ -3305,26 +3277,17 @@ function ClosingTimeBanner({ counts, onDiscount }) {
               aria-invalid={customProblem ? true : undefined}
               aria-describedby={customProblem ? customHintId : undefined}
               onKeyDown={e => { if (e.key === "Enter") applyCustom(); if (e.key === "Escape") setShowCustom(false); }}
-              style={{ width: 36, padding: "4px 6px", border: "none", outline: "none", fontFamily: F.head, fontSize: 13, fontWeight: 800, color: C.claret, background: "transparent", textAlign: "right" }}
             />
-            <span style={{ fontFamily: F.head, fontSize: 12, fontWeight: 800, color: C.claret }}>%</span>
-            <button onClick={applyCustom} disabled={!!customProblem} aria-describedby={customProblem ? customHintId : undefined} style={{
-              padding: "6px 12px", borderRadius: 999, border: "none", cursor: customProblem ? "not-allowed" : "pointer", opacity: customProblem ? 0.5 : 1,
-              fontFamily: F.head, fontSize: 11, fontWeight: 800,
-              background: "linear-gradient(180deg, " + C.claret + " 0%, #A8281C 100%)",
-              color: "#fff",
-            }}>
-              Apply
-            </button>
-            <button onClick={() => setShowCustom(false)} style={{ padding: "5px 8px", borderRadius: 999, border: "none", cursor: "pointer", background: "transparent", color: C.mink }} title="Cancel">
-              <X size={11}/>
+            <span className="dy-sds-pct__unit" aria-hidden="true">%</span>
+            <button type="button" onClick={applyCustom} disabled={!!customProblem} aria-describedby={customProblem ? customHintId : undefined} className="dy-sds-tool dy-sds-tool--dark">Apply</button>
+            <button type="button" onClick={() => setShowCustom(false)} className="dy-sds-pct__cancel" aria-label="Cancel custom discount">
+              <X size={14} aria-hidden="true"/>
             </button>
           </div>
-          <AmountHint id={customHintId} problem={customProblem} style={{ color: C.claret }}/>
-          </>
-        )}
-      </div>
-    </div>
+          <AmountHint id={customHintId} problem={customProblem} style={{ flexBasis: "100%", fontSize: 13, color: "#8E2014" }}/>
+        </>
+      )}
+    </>
   );
 }
 
@@ -3519,16 +3482,27 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
   const dropPhase = toSellerOverviewPhase(cycle, now);
   const dropIsLive = dropPhase === "live" || dropPhase === "closing";
   const isClosing  = dropPhase === "closing";
-  const nextDropAt = nextDropMoment(now);
-  const dropCloseAt = dropCloseMoment(now);
-  const countdownToOpen  = formatCompactCountdown(nextDropAt, now);
-  const countdownToClose = formatCompactCountdown(dropCloseAt, now);
+  // The Drop sign: its face from this view's phase (the one the item
+  // lifecycles and filters use), plus "after" from the close until the end of
+  // the Monday after; its times from the Drop record (useDropSchedule,
+  // Toronto), like the buyer's sign. Seconds to whichever moment it counts to.
+  const schedule = useDropSchedule();
+  const signFace = signState(dropPhase, hoursSinceLastDropClose(now));
+  const signTarget = signFace === "live" || signFace === "closing" ? schedule.closesAt : schedule.opensAt;
+  const signSec = schedule.ready ? Math.max(0, Math.floor((signTarget.getTime() - schedule.now.getTime()) / 1000)) : null;
+  const signTimes = {
+    openDay: dropDayOf(schedule.opensAt), openTime: dropTimeOf(schedule.opensAt),
+    closeDay: dropDayOf(schedule.closesAt), closeTime: dropTimeOf(schedule.closesAt),
+  };
 
   const [filter, setFilter] = useState(() => {
     const f = MY_ITEMS_FILTER_ALIASES[initialFilter] || initialFilter;
     return f && MY_ITEMS_FILTERS.has(f) ? f : "all";
   });
-  // Under "Claimed · pickup pending": all of them, or by the buyer's suggested time.
+  // Each accepted claim's saved pickup time (claimId → ISO, or null), from
+  // InventoryTabs' accepted-claims fetch. null until it has loaded.
+  const [savedPickups, setSavedPickups] = useState(null);
+  // Under "Awaiting pickup": all of them, or by the buyer's suggested time.
   const [pickupWhenFilter, setPickupWhenFilter] = useState(() => (initialPickupWhen === "today" || initialPickupWhen === "upcoming" ? initialPickupWhen : "all"));
   // A title search from the header's "Search my items…": narrows whichever
   // filter is chosen, until it's cleared.
@@ -3669,17 +3643,17 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
     queued:  { label: "Queued for Saturday's Drop",  color: C.amberDeep, bg: C.amberMist,  border: C.amber + "30" },
     live:    { label: "Live in Drop",                color: C.greenDeep, bg: C.greenMist,  border: C.green + "40", pulse: true },
     shelf:   { label: "On the Shelf",                color: C.greenDeep, bg: C.greenMist,  border: C.green + "40" },
-    claimed: { label: "Claimed · pickup pending",    color: C.ai,        bg: C.aiMist,     border: C.ai + "40" },
+    claimed: { label: "Awaiting pickup",             color: C.ai,        bg: C.aiMist,     border: C.ai + "40" },
     sold:    { label: "Sold elsewhere",              color: C.ash,       bg: C.sand,       border: C.fawn },
   };
 
   // Filters follow the lifecycle. "Claimed" only shows up when there's at
   // least one such item — keeps the filter row clean while still surfacing
   // a meaningful filter when it matters.
-  // Claimed · action pending: every item with an open claim the seller hasn't
+  // Needs your action: every item with an open claim the seller hasn't
   // accepted or declined. Ones waiting on the seller's answer come first, then
   // ones where the seller countered and the buyer has to answer.
-  // Claimed · pickup pending: accepted claims waiting for pickup.
+  // Awaiting pickup: accepted claims waiting for pickup.
   const hasOffers = (i) => !isPickupPending(i) && Array.isArray(i.openClaims) && i.openClaims.length > 0;
   const needsSeller = (i) => i.openClaims.some(c => !c.sellerCountered);
   const actionItems = [
@@ -3687,16 +3661,24 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
     ...items.filter(i => hasOffers(i) && !needsSeller(i)),
   ];
   const pickupItems = items.filter(i => lifecycleOf(i) === "claimed");
-  const pickupWhenOf = (i) => pickupWhen(i.activeClaimSlot, { since: i.activeClaimCreatedAt }).kind;
+  // On the page's clock (?simulate= in development; the real time otherwise),
+  // like the rest of My items.
+  const pickupWhenOf = (i) => pickupWhen(i.activeClaimSlot, { now, since: i.activeClaimCreatedAt }).kind;
   const myItemsClaimedCount = pickupItems.length;
+  // The client's order (feedback point 3): what needs the seller first, then
+  // what's selling, then what's waiting, then drafts. Live in Drop (only while
+  // the Drop is live, when Shelf and queued items are all in it) sits next to
+  // Needs your action; Sold (only when there is one) comes last. The ids are
+  // the addresses (?filter=…), unchanged, so old links and bell entries land
+  // on the same filters.
   const allFilters = [
     { id: "all",     label: "All" },
-    { id: "draft",   label: "Drafts" },
-    { id: "queued",  label: "Queued for Drop" },
+    { id: "action",  label: "Needs your action" },
     { id: "live",    label: "Live in Drop" },
     { id: "shelf",   label: "On the Shelf" },
-    { id: "pickups", label: "Claimed \u00B7 pickup pending" },
-    { id: "action",  label: "Claimed \u00B7 action pending" },
+    { id: "queued",  label: "Queued for Drop" },
+    { id: "pickups", label: "Awaiting pickup" },
+    { id: "draft",   label: "Drafts" },
     { id: "sold",    label: "Sold" },
   ].filter(f => (f.id !== "live" || dropIsLive) && (f.id !== "sold" || items.some(i => lifecycleOf(i) === "sold")));
 
@@ -3729,11 +3711,11 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
   const emptyCopy = searchQ
     ? ["No items match \u201C" + search.trim() + "\u201D", filter === "all" ? "Try another word, or clear the search." : "Try another word or another filter, or clear the search."]
     : filter === "action"
-    ? ["No claims waiting on you or a buyer", "When a buyer claims or makes an offer on one of your items, it shows up here until you accept or decline. Items you\u2019ve countered stay here while the buyer decides."]
+    ? ["Nothing needs your action", "When a buyer claims or makes an offer on one of your items, it shows up here until you accept or decline. Items you\u2019ve countered stay here while the buyer decides."]
     : filter === "pickups"
-      ? (pickupWhenFilter === "today" ? ["No pickups today", "No buyer suggested a time today."]
-        : pickupWhenFilter === "upcoming" ? ["No upcoming pickups", "No pickups with a suggested time coming up."]
-        : ["No claimed items waiting for pickup", "When you accept a claim, the item waits here until it's picked up."])
+      ? (pickupWhenFilter === "today" ? ["Nothing to hand over today", "Pickups with a saved or suggested time for today show here."]
+        : pickupWhenFilter === "upcoming" ? ["Nothing coming up", "Pickups with a saved or suggested time after today show here."]
+        : ["Nothing awaiting pickup", "When you accept a claim, the item waits here until it's picked up."])
       : ["Nothing here yet", "Items with this status will appear here."];
 
   // --------- Row actions ---------
@@ -4119,41 +4101,20 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
 
   return (
     <div className="fade-in" style={{ maxWidth: isMobile ? "100%" : 1160, margin: "0 auto" }}>
-      <InventoryTabs activeView="items" onNav={onNav} accessToken={accessToken}/>
+      <InventoryTabs activeView="items" onNav={onNav} accessToken={accessToken} onAcceptedClaims={(list) => setSavedPickups(new Map(list.map((c) => [c.id, c.pickupAt || null])))}/>
 
-      {/* Phase-aware Drop strip — closing window swaps to the bulk-discount banner. */}
-      {isClosing ? (
-        <ClosingTimeBanner counts={counts} onDiscount={applyBulkDiscount}/>
-      ) : (
-      <div style={{ padding: isMobile ? "14px 16px" : "12px 16px", borderRadius: 16, background: dropIsLive ? C.greenMist : "linear-gradient(135deg, " + C.amberMist + ", " + C.paper + ")", border: "1.5px solid " + (dropIsLive ? C.green + "30" : C.amber + "25"), marginBottom: 14, display: "flex", alignItems: isMobile ? "flex-start" : "center", gap: 12, flexWrap: "wrap" }}>
-        {/* Icon tile removed — the live state showed a Sparkles glyph, which
-            reads as an "AI generated" marker on a band that has nothing to do
-            with AI. Dropped for both phases rather than only the live one, so
-            the band keeps the same shape as the Drop cycle turns over. The
-            pulsing live dot beside the headline still carries the state. */}
-        <div style={{ flex: 1, minWidth: isMobile ? 0 : 220 }}>
-          <p style={{ fontFamily: F.head, fontSize: isMobile ? 13 : 14, fontWeight: 900, color: dropIsLive ? C.greenDeep : C.amberDeep, marginBottom: 2, display: "flex", alignItems: "center", gap: 7 }}>
-            {dropIsLive && <span style={{ position: "relative", display: "inline-flex", width: 9, height: 9 }}>
-              <span style={{ position: "absolute", inset: 0, borderRadius: "50%", background: C.green, opacity: 0.4, animation: "pulseLive 1.8s ease-in-out infinite" }}/>
-              <span style={{ position: "relative", width: 9, height: 9, borderRadius: "50%", background: C.green }}/>
-            </span>}
-            {dropIsLive
-              ? "Drop is live now · closes in " + countdownToClose
-              : "Next Drop opens in " + countdownToOpen}
-          </p>
-          <p style={{ fontFamily: F.body, fontSize: 12, fontWeight: 600, color: C.mink, lineHeight: 1.5 }}>
-            {dropIsLive
-              ? counts.live + " of your items are in the Live Drop right now."
-              : counts.shelf + " selling on the Shelf now · " + counts.queued + " queued for Saturday's Drop"}
-          </p>
-        </div>
-        {/* White pill with a solid edge in the banner's text tone (amber
-            between Drops, green while it's live): see .dy-banner-pill. */}
-        <button onClick={() => onNav("add-manual")} className="cta-primary dy-banner-pill" style={{ "--pill-edge": dropIsLive ? C.greenDeep : C.amberDeep, "--pill-tint": dropIsLive ? PILL_TINT.green : PILL_TINT.amber, padding: "10px 18px", borderRadius: 999, cursor: "pointer", fontSize: 12, fontWeight: 800, color: dropIsLive ? C.greenDeep : C.amberDeep, fontFamily: F.head, display: "flex", alignItems: "center", justifyContent: "center", gap: 6, flexShrink: 0, width: isMobile ? "100%" : "auto" }}>
-          <Plus size={13} strokeWidth={2.5}/> List more
-        </button>
-      </div>
-      )}
+      {/* The Drop sign (client redesign): the buyer's cardboard sign, laid
+          out for the seller, with the seller's own counts. Before / live /
+          last call (with the price tools) / after the Drop. */}
+      <SellerDropSign
+        state={signFace}
+        totalSec={signSec}
+        counts={{ shelf: counts.shelf, queued: counts.queued, live: counts.live, draft: counts.draft, pickups: counts.pickups }}
+        times={signTimes}
+        preview={cycle.phase === "PREVIEW"}
+        onListItem={() => onNav("add-manual")}
+        tools={<ClosingPriceTools onDiscount={applyBulkDiscount}/>}
+      />
 
       {/* Success toast. Pinned to the bottom of the screen (above the phone's
           bottom bar), not the top of the list: a seller acting on a row far
@@ -4206,31 +4167,18 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
       {/* Filter tabs: wrap on larger screens; one sideways-scrolling row on
           phones (see ChipScrollRow). */}
       <ChipScrollRow scroll={width < 640} selectedKey={filter} ariaLabel="Filter items">
-        {allFilters.map(f => {
-          const on = filter === f.id;
-          return (
-            <button key={f.id} type="button" aria-pressed={on} onClick={() => setFilter(f.id)} style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0, whiteSpace: "nowrap", padding: "7px 14px", borderRadius: 999, border: "1.5px solid " + (on ? C.ink : C.fawn), background: on ? C.ink : C.paper, color: on ? "#fff" : C.mink, fontFamily: F.head, fontSize: 12.5, fontWeight: 700, cursor: "pointer", transition: "all 150ms" }}>
-              {f.label}
-              <span style={{ fontFamily: F.head, fontSize: 10, fontWeight: 800, padding: "1px 6px", borderRadius: 999, background: on ? "rgba(255,255,255,0.18)" : C.sand, color: on ? "#fff" : C.ash }}>{counts[f.id]}</span>
-            </button>
-          );
-        })}
+        {allFilters.map(f => (
+          <FilterTag key={f.id} label={f.label} count={counts[f.id]} selected={filter === f.id} urgent={f.id === "action"} onSelect={() => setFilter(f.id)}/>
+        ))}
       </ChipScrollRow>
 
-      {/* Claimed · pickup pending: all, or by the buyer's suggested time (the old
+      {/* Awaiting pickup: all, or by the buyer's suggested time (the old
           Orders → Scheduled pickups Today / Upcoming / Pending cards). */}
       {filter === "pickups" && (
-        <div role="group" aria-label="Pickups by time" style={{ display: "flex", gap: 6, margin: "-4px 0 12px", flexWrap: "wrap" }}>
-          {[["all", "All pickups"], ["today", "Today"], ["upcoming", "Upcoming"]].map(([id, label]) => {
-            const on = pickupWhenFilter === id;
-            return (
-              <button key={id} type="button" aria-pressed={on} onClick={() => setPickupWhenFilter(id)}
-                style={{ display: "flex", alignItems: "center", gap: 6, minHeight: 36, padding: "6px 12px", borderRadius: 999, border: "1.5px solid " + (on ? C.ai : C.fawn), background: on ? C.aiMist : C.paper, color: on ? C.ai : C.mink, fontFamily: F.head, fontSize: 12, fontWeight: 800, cursor: "pointer" }}>
-                {label}
-                <span style={{ fontSize: 10, fontWeight: 800, padding: "1px 6px", borderRadius: 999, background: on ? C.paper : C.sand, color: on ? C.ai : C.ash }}>{pickupCounts[id]}</span>
-              </button>
-            );
-          })}
+        <div role="group" aria-label="Pickups by time" style={{ display: "flex", gap: 8, margin: "-2px 0 14px", flexWrap: "wrap" }}>
+          {[["all", "All pickups"], ["today", "Today"], ["upcoming", "Upcoming"]].map(([id, label]) => (
+            <FilterTag key={id} small label={label} count={pickupCounts[id]} selected={pickupWhenFilter === id} onSelect={() => setPickupWhenFilter(id)}/>
+          ))}
         </div>
       )}
 
@@ -4277,7 +4225,9 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
                 buyerAvatar={item.activeClaimBuyerAvatar}
                 price={typeof item.soldPrice === "number" ? item.soldPrice : item.price}
                 listed={item.price}
-                when={pickupWhen(item.activeClaimSlot, { since: item.activeClaimCreatedAt })}
+                pickupAt={savedPickups ? (savedPickups.get(item.activeClaimId) ?? null) : undefined}
+                suggested={item.activeClaimSlot}
+                now={now}
                 acceptedAt={item.activeClaimAcceptedAt}
                 acceptedBy={item.activeClaimAcceptedBy}
                 paymentMethod={item.activeClaimPaymentMethod}
@@ -4604,7 +4554,7 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
           ariaLabel={"Decline " + pendingDecline.claim.buyer + "’s offer"}
           title={"Decline " + pendingDecline.claim.buyer + "’s offer of $" + pendingDecline.claim.amount + "?"}
           subtitle={pendingDecline.claim.amount >= pendingDecline.item.price ? "A full-price claim." : "Listed at $" + pendingDecline.item.price + "."}
-          statusLabel="Claimed \u00B7 action pending"
+          statusLabel="Needs your action"
           body={"They’ll be notified and the item stays listed."}
           confirmLabel="Decline offer"
           cancelLabel="Keep offer"
@@ -4677,7 +4627,7 @@ function rowStatusText(item, lc) {
   }
   if (lc === "queued") return "Queued for Saturday";
   if (lc === "live") return "Live in the Drop";
-  if (lc === "claimed") return "Claimed · pickup pending";
+  if (lc === "claimed") return "Awaiting pickup";
   if (lc === "sold") return "Sold outside DropYard";
   return "Draft";
 }
@@ -4712,7 +4662,7 @@ const ROW_PILL = { display: "inline-flex", alignItems: "center", gap: 5, fontFam
 // and buyer, a paper price tag and the actions. Parts and styles:
 // components/inventory/ClaimCardParts.tsx and .dy-cc-* in globals.css.
 //
-// OfferCard: a listed item with open offers (Claimed · action pending). The
+// OfferCard: a listed item with open offers (Needs your action). The
 // best offer is the card (highest amount, then earliest); "+N more offers"
 // lists the rest, each with its own actions. By state:
 //   new offer below asking  Decline · Counter · Accept $X
@@ -4975,7 +4925,7 @@ function OfferCard({ item, busyId = null, onOpen = null, menuActions = [], onAcc
 }
 
 // ── Pickup card ────────────────────────────────────────────────────────────
-// An accepted claim waiting to be picked up (Claimed · pickup pending): "Sold ·
+// An accepted claim waiting to be picked up (Awaiting pickup): "Sold ·
 // awaiting pickup", who accepted and when, the steps, how the buyer pays, the
 // pickup time and the waitlist; the SOLD tag; Message buyer · Mark picked up
 // (asks first) · ⋯ (pickupMenuActions: Message buyer, View details, Mark as
@@ -4987,7 +4937,28 @@ function pickupPaymentText(who, claimMethod, itemMethod) {
   if (m === "ETRANSFER") return who + " pays you at pickup, by e-Transfer";
   return who + " pays you at pickup, cash or e-Transfer";
 }
-function PickupCard({ item, buyer, buyerAvatar = null, price, listed = null, when, acceptedAt = null, acceptedBy = "seller", paymentMethod = null, busy = false, onPickup, onOpen = null, onMessage = null, actions }) {
+// The pickup card's time line (feedback point 4). A time saved on the claim
+// (pickupAt: set in the app, or by either person through PATCH
+// /api/claims/:id/pickup-time) reads "Pickup Tue Dec 1, 6:00 PM" ("Pickup was
+// …" once it has passed), with Today on its day. Otherwise the time the buyer
+// chose in the claim form, labelled as theirs: "Buyer suggested: Saturday ·
+// 9 am–12 pm". Otherwise nothing: no "not confirmed" line. Saving a time also
+// writes it into pickupSlot, so until the saved times have loaded (pickupAt
+// undefined) the line stays empty rather than calling a saved time a
+// suggestion. Toronto time, like every Drop time (helpers in claimStatus.ts).
+function pickupLine(pickupAt, suggested, now) {
+  if (pickupAt === undefined) return null;
+  const at = savedPickupAt(pickupAt);
+  if (at) {
+    return {
+      label: at < now ? "Pickup was " : "Pickup ", time: savedPickupText(at).text,
+      today: sameTorontoDay(at, now),
+    };
+  }
+  const slot = tidyPickupTime(suggested);
+  return slot ? { label: "Buyer suggested: ", time: slot, today: false } : null;
+}
+function PickupCard({ item, buyer, buyerAvatar = null, price, listed = null, pickupAt, suggested = null, now = null, acceptedAt = null, acceptedBy = "seller", paymentMethod = null, busy = false, onPickup, onOpen = null, onMessage = null, actions }) {
   // Buyers waiting in case this sale falls through (DECISIONS.md #6).
   const waiting = Array.isArray(item.waitlist) ? item.waitlist.length : 0;
   const photo = item.photos && item.photos.length > 0 ? item.photos[0] : null;
@@ -5003,7 +4974,7 @@ function PickupCard({ item, buyer, buyerAvatar = null, price, listed = null, whe
     { label: "Picked up", state: "todo" },
   ];
   const thumb = photo ? <img src={photo} alt=""/> : <span>{item.e}</span>;
-  const pickupText = when.kind === "unscheduled" ? "No pickup time yet" : (when.kind === "past" ? "Pickup was " : "Pickup ") + when.time;
+  const pickup = pickupLine(pickupAt, suggested, now || new Date());
   return (
     <ClaimCardFrame ariaLabel={item.t + ": sold to " + buyer + ", awaiting pickup"} status={"Sold · awaiting pickup"} line={line} steps={steps}>
       <div className="dy-cc-body" style={{ opacity: busy ? 0.7 : 1 }}>
@@ -5034,13 +5005,16 @@ function PickupCard({ item, buyer, buyerAvatar = null, price, listed = null, whe
               <span><Banknote size={16} strokeWidth={2.1} aria-hidden="true"/> {pickupPaymentText(who, paymentMethod, item.raw?.paymentMethod)}</span>
             </p>
           )}
-          <p className="dy-cc-meta dy-cc-meta--small">
-            <span>
-              <CalendarClock size={16} strokeWidth={2.1} aria-hidden="true"/>
-              <span style={{ overflowWrap: "anywhere" }}>{pickupText}</span>
-            </span>
-            {when.kind === "today" && <span className="dy-cc-chip dy-cc-chip--today">Today</span>}
-          </p>
+          {pickup && (
+            <p className="dy-cc-meta dy-cc-meta--small">
+              <span>
+                <CalendarClock size={16} strokeWidth={2.1} aria-hidden="true"/>
+                {/* The time stays on one line; the label wraps before it. */}
+                <span>{pickup.label}<span style={{ whiteSpace: "nowrap" }}>{pickup.time}</span></span>
+              </span>
+              {pickup.today && <span className="dy-cc-chip dy-cc-chip--today">Today</span>}
+            </p>
+          )}
         </div>
         <div className="dy-cc-tagcell">
           <PriceTag amount={priceLabel} amountLabel="Sold for" sold/>
@@ -5112,7 +5086,7 @@ function PickupConfirmDialog({ kind, item, buyer, isMobile, onCancel, onConfirm 
     body: sameEffect + ", and a note that you released the item is added to your conversation.",
     confirmLabel: "Release item", cancelLabel: "Keep claim", confirmIcon: Undo2, tone: "danger",
   };
-  return <ConfirmListingDialog item={item} isMobile={isMobile} statusLabel="Pickup pending" {...copy} onCancel={onCancel} onConfirm={onConfirm}/>;
+  return <ConfirmListingDialog item={item} isMobile={isMobile} statusLabel="Awaiting pickup" {...copy} onCancel={onCancel} onConfirm={onConfirm}/>;
 }
 
 // Confirmation for Save to Drafts / Delete listing / Delete draft: names the item and its
@@ -5558,8 +5532,9 @@ function SellerMessagesView({ user = null, accessToken = null, convList: convLis
 
   // BUG-055 — active PROPOSED claims indexed by conversationId. Powers the
   // in-chat "Pending offer" banner so the seller can Accept/Counter/Decline
-  // without leaving the conversation view. Refreshes on every claim:updated
-  // socket event.
+  // without leaving the conversation view. Follows the shared claims version
+  // (lib/claimSync), so an accept or counter made in My items shows here at
+  // once, and the buyer's moves arrive with or without the socket.
   const [activeClaimByConv, setActiveClaimByConv] = useState({});
   // The CURRENT claim per conversation whatever its status, including the
   // terminal ones activeClaimByConv drops. The thread badge reads off this:
@@ -5567,9 +5542,7 @@ function SellerMessagesView({ user = null, accessToken = null, convList: convLis
   // seller still owes the buyer a reply, on a thread whose claim is gone —
   // and it counted toward the "needs action" tally with it.
   const [latestClaimByConv, setLatestClaimByConv] = useState({});
-  const [pendingClaimTick, setPendingClaimTick]   = useState(0);
-  useSocketEvent("claim:updated", () => setPendingClaimTick(t => t + 1));
-  useSocketEvent("claim:new",     () => setPendingClaimTick(t => t + 1));
+  const claimsVersion = useClaimsVersion({ active: Object.keys(activeClaimByConv).length > 0 });
   useEffect(() => {
     if (!accessToken) return;
     let cancelled = false;
@@ -5578,7 +5551,7 @@ function SellerMessagesView({ user = null, accessToken = null, convList: convLis
     // the seller's items newest-first, which gives the active claims (the
     // chat banner's Accept/Counter/Decline and Mark Picked up) AND the
     // terminal ones the badge needs — in a single request.
-    apiRequest("/api/claims/incoming", { token: accessToken })
+    apiRequest("/api/claims/incoming", { token: accessToken, dedupe: true })
       .then((data) => {
         if (cancelled) return;
         const list = Array.isArray(data?.claims) ? data.claims : [];
@@ -5599,7 +5572,7 @@ function SellerMessagesView({ user = null, accessToken = null, convList: convLis
       })
       .catch(() => { if (!cancelled) { setActiveClaimByConv({}); setLatestClaimByConv({}); } });
     return () => { cancelled = true; };
-  }, [accessToken, pendingClaimTick]);
+  }, [accessToken, claimsVersion]);
 
   // In-chat offer action state.
   const [chatBusyClaimId, setChatBusyClaimId] = useState(null);
@@ -5626,7 +5599,6 @@ function SellerMessagesView({ user = null, accessToken = null, convList: convLis
         method: "PATCH", token: accessToken,
       });
       chatFlashOk("Accepted at $" + claim.amount + ".");
-      setPendingClaimTick(t => t + 1);
     } catch (err) { chatFlashErr("accept", err); }
     finally { setChatBusyClaimId(null); }
   }
@@ -5637,8 +5609,19 @@ function SellerMessagesView({ user = null, accessToken = null, convList: convLis
         method: "PATCH", token: accessToken,
       });
       chatFlashOk("Declined. Item is back on the listing.");
-      setPendingClaimTick(t => t + 1);
     } catch (err) { chatFlashErr("decline", err); }
+    finally { setChatBusyClaimId(null); }
+  }
+  // Withdraw counter (the banner's, as My items'): the decline endpoint; the
+  // buyer's offer is declined and they're told.
+  async function chatWithdrawCounter(claim) {
+    setChatBusyClaimId(claim.id);
+    try {
+      await apiRequest("/api/claims/" + encodeURIComponent(claim.id) + "/decline", {
+        method: "PATCH", token: accessToken,
+      });
+      chatFlashOk("Counter withdrawn. The buyer\u2019s offer is closed.");
+    } catch (err) { chatFlashErr("withdraw the counter", err); }
     finally { setChatBusyClaimId(null); }
   }
   // The banner validates the amount (whole dollars, not the current offer)
@@ -5651,7 +5634,6 @@ function SellerMessagesView({ user = null, accessToken = null, convList: convLis
         body: JSON.stringify({ amount: amt }),
       });
       chatFlashOk("Countered at $" + amt + ". Waiting for the buyer.");
-      setPendingClaimTick(t => t + 1);
       return true;
     } catch (err) { chatFlashErr("counter", err); return false; }
     finally { setChatBusyClaimId(null); }
@@ -5661,7 +5643,6 @@ function SellerMessagesView({ user = null, accessToken = null, convList: convLis
     try {
       await markClaimPickedUp(claim.id, accessToken);
       chatFlashOk("Pickup complete. Item marked as sold.");
-      setPendingClaimTick(t => t + 1);
       // Ask for the buyer rating straight away. The claim is PICKED_UP now,
       // which is the only state POST /review accepts.
       setRateClaim(claim);
@@ -5671,7 +5652,7 @@ function SellerMessagesView({ user = null, accessToken = null, convList: convLis
       chatFlashErr("mark picked up", err);
       // Refused (cancelled since this loaded, say): refetch so the stale
       // Mark picked up banner goes away.
-      setPendingClaimTick(t => t + 1);
+      requestClaimsRefresh();
     }
     finally { setChatBusyClaimId(null); }
   }
@@ -5967,7 +5948,10 @@ function SellerMessagesView({ user = null, accessToken = null, convList: convLis
   // none. "Needs reply" is the separate cue for a buyer's message nobody has
   // answered yet, read or not, so a question the seller opened and meant to
   // come back to isn't lost.
-  const pillFor = useCallback((c) => (c ? claimPill(latestClaimByConv[c.id]) : null), [latestClaimByConv]);
+  // On the page's clock, to the minute (?simulate= in development): what
+  // makes a saved pickup "Pickup today".
+  const pillMinute = Math.floor((useDropCycle().effectiveNow || new Date()).getTime() / 60000);
+  const pillFor = useCallback((c) => (c ? claimPill(latestClaimByConv[c.id], new Date(pillMinute * 60000)) : null), [latestClaimByConv, pillMinute]);
   const sellerTurnOnOffer = useCallback((c) => {
     const pc = c && activeClaimByConv[c.id];
     return !!pc && pc.status === "PROPOSED" && pc.lastAmountBy !== myId;
@@ -6487,13 +6471,15 @@ function SellerMessagesView({ user = null, accessToken = null, convList: convLis
                     id: pc.id, status: pc.status, amount: pc.amount,
                     listed: pc.item?.price ?? active.item.price ?? 0,
                     expiresAt: pc.expiresAt, myTurn: pc.status === "PROPOSED" && pc.lastAmountBy !== myId,
-                    buyerConfirmedReceiptAt: pc.buyerConfirmedReceiptAt, pickupSlot: pc.pickupSlot, createdAt: pc.createdAt,
+                    buyerConfirmedReceiptAt: pc.buyerConfirmedReceiptAt, pickupSlot: pc.pickupSlot, pickupAt: pc.pickupAt ?? null, createdAt: pc.createdAt,
                   }}
                   otherName={activeBuyerName}
+                  now={new Date(pillMinute * 60000)}
                   busy={chatBusyClaimId === pc.id}
                   onAccept={() => chatAccept(pc)}
                   onCounter={(amt) => chatCounterSubmit(pc, amt)}
                   onDecline={() => chatDecline(pc)}
+                  onWithdrawCounter={() => chatWithdrawCounter(pc)}
                   onMarkPickedUp={() => setConfirmChatPickup({
                     claim: pc,
                     buyer: activeBuyerName,
@@ -6907,24 +6893,30 @@ function SellerHistoryView({ embedded = false, accessToken = null }) {
     };
   }
 
+  // A sale the seller just marked picked up (here, in My items or in
+  // Messages) lands at once: refetched on the shared claims version.
+  const claimsVersion = useClaimsVersion();
+  const historyLoadedRef = useRef(false);
   useEffect(() => {
-    if (!accessToken) { setTransactions(DEMO_HISTORY_TX); setLoading(false); return; }
+    if (!accessToken) { setTransactions(DEMO_HISTORY_TX); setLoading(false); historyLoadedRef.current = false; return; }
     let cancelled = false;
-    setLoading(true);
-    apiRequest("/api/claims/incoming?status=PICKED_UP", { token: accessToken })
+    // The spinner is for the first load; a refresh keeps the list on screen.
+    if (!historyLoadedRef.current) setLoading(true);
+    apiRequest("/api/claims/incoming?status=PICKED_UP", { token: accessToken, dedupe: true })
       .then(data => {
         if (cancelled) return;
         const list = Array.isArray(data?.claims) ? data.claims.map(adaptHistory).filter(Boolean) : [];
         setTransactions(list);
       })
       .catch(err => {
-        if (cancelled) return;
+        // A background refresh that fails keeps the list without a toast.
+        if (cancelled || historyLoadedRef.current) return;
         setErrorMsg("Couldn't load history: " + (err?.message || "try again"));
         setTimeout(() => setErrorMsg(null), 4500);
       })
-      .finally(() => { if (!cancelled) setLoading(false); });
+      .finally(() => { if (!cancelled) { setLoading(false); historyLoadedRef.current = true; } });
     return () => { cancelled = true; };
-  }, [accessToken]);
+  }, [accessToken, claimsVersion]);
 
   const totalItems = transactions.length;
   const totalRevenue = transactions.reduce((a, t) => a + t.price, 0);
@@ -7105,7 +7097,7 @@ function ItemDetailView({ item, onBack, onEdit, accessToken: _accessToken }) {
     queued: { label: "Queued for Saturday's Drop",   bg: C.amberMist, color: C.amberDeep, border: C.amber + "40" },
     live:   { label: "Live in Drop",                  bg: C.greenMist, color: C.greenDeep, border: C.green + "40" },
     shelf:  { label: "On the Shelf",                  bg: C.sand,      color: C.ink,       border: C.smoke },
-    claimed: { label: "Claimed · pickup pending",     bg: C.aiMist,    color: C.ai,        border: C.ai + "40" },
+    claimed: { label: "Awaiting pickup",              bg: C.aiMist,    color: C.ai,        border: C.ai + "40" },
   }[lifecycle];
   const editReasonId = "item-detail-edit-reason-" + item.id;
 
@@ -9993,7 +9985,7 @@ export default function DropYardSellerDashboard({
   const safeNav = (target) => {
     // Old Orders destinations (Overview shortcuts and the like).
     if (LEGACY_ITEMS_TABS[target]) { setSettingsReturnTo(null); goToItems(LEGACY_ITEMS_TABS[target]); return; }
-    // The Overview "pickups today" tile: Claimed · pickup pending, on its Today chip.
+    // The Overview "pickups today" tile: Awaiting pickup, on its Today chip.
     if (target === "pickups-today") { setSettingsReturnTo(null); goToItems("pickups", null, "today"); return; }
     // My items through the chrome: a fresh list, no filter from an old link.
     if (target === "items") setItemsFocus(null);

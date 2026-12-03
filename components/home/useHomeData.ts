@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { apiRequest } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import { shortName, type ResolvedAvatar } from "@/lib/avatar";
+import { useClaimsVersion } from "@/context/useClaimsVersion";
 
 const BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
 
@@ -141,6 +142,7 @@ export function useHomeData() {
     return () => { cancelled = true; };
   }, [loadCount]);
 
+  const claimsVersion = useClaimsVersion();
   useEffect(() => {
     if (!user) return;
     let cancelled = false;
@@ -149,13 +151,15 @@ export function useHomeData() {
       .catch(() => { /* hearts stay empty; saving still works */ });
     // A claim leaves the item LIVE for everyone, so the feed can't say which
     // ones are this buyer's. If this fails the backend still refuses a repeat.
-    apiRequest<{ claims?: Array<{ itemId: string; status: string }> }>("/api/claims/mine")
+    apiRequest<{ claims?: Array<{ itemId: string; status: string }> }>("/api/claims/mine", { dedupe: true })
       .then((data) => {
         if (!cancelled) setClaimedIds(new Set((data.claims ?? []).filter((c) => c.status === "PROPOSED").map((c) => c.itemId)));
       })
       .catch(() => { /* cards just offer the claim */ });
     return () => { cancelled = true; };
-  }, [user]);
+    // Again whenever a claim changes (lib/claimSync): an offer withdrawn or
+    // declined elsewhere stops marking its card here.
+  }, [user, claimsVersion]);
 
   // BUG-076 — real watchlist with optimistic UI; signed-out visitors go to
   // sign in instead.

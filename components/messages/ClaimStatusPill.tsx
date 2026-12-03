@@ -1,12 +1,14 @@
 "use client";
 
-import { Calendar, CheckCircle, Clock, Hourglass, Package, Tag, X } from "lucide-react";
+import { Calendar, CheckCircle, Clock, Hourglass, Tag, X } from "lucide-react";
 import type { ClaimPill } from "./claimStatus";
 import { MC, MF } from "./theme";
 
 const TONES = {
   amber: { bg: MC.amberMist, color: MC.amberDeep, border: MC.amber + "40" },
-  red: { bg: MC.claretMist, color: MC.claret, border: MC.claret + "33" },
+  // A shade deeper than MC.claret for the text: claret on claretMist is
+  // 4.35:1, under AA at pill size; #B83324 is 5.2:1.
+  red: { bg: MC.claretMist, color: "#B83324", border: MC.claret + "33" },
   green: { bg: MC.greenMist, color: MC.greenDeep, border: MC.green + "40" },
   grey: { bg: MC.greyMist, color: MC.ash, border: MC.fawn },
 } as const;
@@ -15,7 +17,8 @@ const ICONS = {
   "offer-pending": Clock,
   waitlisted: Hourglass,
   "pickup-today": Calendar,
-  "in-progress": Package,
+  // Accepted, waiting for the pickup: a clock, on green (accepted).
+  "pickup-pending": Clock,
   "picked-up": CheckCircle,
   declined: X,
   "went-elsewhere": X,

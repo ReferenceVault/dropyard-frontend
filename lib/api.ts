@@ -1,3 +1,5 @@
+import { claimFromResponse, getClaimsVersion, isClaimAction, notifyClaimsChanged } from './claimSync';
+
 const BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
 
 const ACCESS_TOKEN_KEY  = 'dy_access_token';
@@ -37,6 +39,11 @@ function sessionExpiredRedirect(): string {
 interface ApiOptions extends RequestInit {
   token?: string;
   _isRetry?: boolean; // internal flag — prevent infinite retry loop
+  /** GET only: callers asking for the same URL while a request for it is
+   *  still out share that one request (and its answer; don't mutate it).
+   *  The claim views use it, so one "claims changed" refresh costs one
+   *  request per URL however many views follow it. */
+  dedupe?: boolean;
 }
 
 // The backend's answer when the X-CSRF-Token header doesn't match the dy_csrf
@@ -160,9 +167,36 @@ async function doFetch(path: string, options: ApiOptions): Promise<Response> {
   });
 }
 
+// Shared GETs. Keyed by the claims version too: a request that went out
+// before a claim changed never answers for after it.
+const inFlight = new Map<string, Promise<unknown>>();
+
 export async function apiRequest<T = unknown>(
   path: string,
   options: ApiOptions = {}
+): Promise<T> {
+  const method = (options.method || 'GET').toUpperCase();
+  if (options.dedupe && method === 'GET' && !options.body) {
+    const key = path + '|' + (options.token || '') + '|' + getClaimsVersion();
+    const pending = inFlight.get(key);
+    if (pending) return pending as Promise<T>;
+    const req = sendRequest<T>(path, options).finally(() => { inFlight.delete(key); });
+    inFlight.set(key, req);
+    return req;
+  }
+  const data = await sendRequest<T>(path, options);
+  // A claim action succeeded: every view showing claims refreshes now, in this
+  // tab and the user's others, without waiting for the socket (lib/claimSync).
+  if (isClaimAction(method, path)) {
+    inFlight.clear();
+    notifyClaimsChanged(claimFromResponse(data));
+  }
+  return data;
+}
+
+async function sendRequest<T>(
+  path: string,
+  options: ApiOptions,
 ): Promise<T> {
   // BUG-059 — auth ride-along: cookies are the canonical auth surface. We
   // intentionally do NOT auto-attach a Bearer header from localStorage. If a

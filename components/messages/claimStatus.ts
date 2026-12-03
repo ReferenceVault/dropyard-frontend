@@ -1,10 +1,11 @@
 // One claim → one status pill, for both dashboards. Read off the latest claim
 // on the thread, never off who spoke last: a thread with no claim has no pill.
 import { MESSAGES_TZ } from "./format";
+import { savedPickupAt, savedSlotClock, sameTorontoDay } from "./pickupTime";
 
 export type PillTone = "amber" | "red" | "green" | "grey";
 export interface ClaimPill {
-  key: "offer-pending" | "waitlisted" | "pickup-today" | "in-progress" | "picked-up" | "declined" | "went-elsewhere" | "sold-elsewhere" | "expired" | "cancelled";
+  key: "offer-pending" | "waitlisted" | "pickup-today" | "pickup-pending" | "picked-up" | "declined" | "went-elsewhere" | "sold-elsewhere" | "expired" | "cancelled";
   label: string;
   tone: PillTone;
 }
@@ -15,6 +16,8 @@ export interface ClaimLike {
   cancelReason?: string | null;
   buyerConfirmedReceiptAt?: string | null;
   pickupSlot?: string | null;
+  /** The pickup time saved on the claim (ISO), if either person saved one. */
+  pickupAt?: string | Date | null;
   /** When the claim was made: what a bare weekday in pickupSlot counts from. */
   createdAt?: string | Date | null;
 }
@@ -43,7 +46,7 @@ export interface PickupWhen {
   kind: PickupKind;
   /** The time as the buyer gave it, tidied ("Friday · 12–4 pm"); "" when none. */
   time: string;
-  /** What a pickup card says: "Buyer suggested: Friday · 12–4 pm", "Was Thursday · …". */
+  /** "Buyer suggested: Friday · 12–4 pm", "Was Thursday · …"; "" when there's no time. */
   label: string;
 }
 
@@ -74,7 +77,7 @@ export function pickupWhen(
   { now = new Date(), since = null }: { now?: Date; since?: string | Date | null } = {},
 ): PickupWhen {
   const time = tidyPickupTime(slot);
-  if (!time) return { kind: "unscheduled", time: "", label: "Pickup time not yet confirmed" };
+  if (!time) return { kind: "unscheduled", time: "", label: "" };
   const s = time.toLowerCase();
   const today = civilDay(now);
   const sinceDate = since ? new Date(since) : null;
@@ -101,9 +104,21 @@ export function pickupWhen(
   return { kind, time, label: kind === "past" ? "Was " + time : "Buyer suggested: " + time };
 }
 
+// A pickup time saved on the claim: see pickupTime.ts (no imports there, so
+// the unit tests can load it).
+export { savedPickupAt, savedPickupText, savedSlotClock, sameTorontoDay } from "./pickupTime";
+
 /** Whether an accepted claim's pickup is today (see pickupWhen). */
 export function isPickupToday(slot: string | null | undefined, now: Date = new Date(), since: string | Date | null = null): boolean {
   return pickupWhen(slot, { now, since }).kind === "today";
+}
+
+// Whether a saved pickup time falls today: pickupAt when it's known, else
+// pickupSlot when it holds a saved time's text ("Tue Dec 1, 6:00 PM").
+function savedPickupToday(claim: ClaimLike, now: Date): boolean {
+  const at = savedPickupAt(claim.pickupAt);
+  if (at) return sameTorontoDay(at, now);
+  return savedSlotClock(claim.pickupSlot) !== null && isPickupToday(claim.pickupSlot, now, claim.createdAt ?? null);
 }
 
 export function claimPill(claim: ClaimLike | null | undefined, now: Date = new Date()): ClaimPill | null {
@@ -119,8 +134,11 @@ export function claimPill(claim: ClaimLike | null | undefined, now: Date = new D
       // A receipt the buyer confirmed is a finished sale (the backend treats
       // it as completed too) even before the seller marks it picked up.
       if (claim.buyerConfirmedReceiptAt) return { key: "picked-up", label: "Picked up", tone: "green" };
-      if (isPickupToday(claim.pickupSlot, now, claim.createdAt ?? null)) return { key: "pickup-today", label: "Pickup today", tone: "red" };
-      return { key: "in-progress", label: "Claim in progress", tone: "amber" };
+      // Accepted: what's left is the pickup (feedback point 5). "Pickup today"
+      // only on the day of a time saved on the claim, never off the buyer's
+      // suggestion (point 4).
+      if (savedPickupToday(claim, now)) return { key: "pickup-today", label: "Pickup today", tone: "red" };
+      return { key: "pickup-pending", label: "Pickup pending", tone: "green" };
     case "PICKED_UP":
     case "CONFIRMED":
       return { key: "picked-up", label: "Picked up", tone: "green" };
