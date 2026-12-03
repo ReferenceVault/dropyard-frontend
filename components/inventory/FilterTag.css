@@ -1,0 +1,70 @@
+/* ────────────────────────────────────────────────────────────────────────
+   My items filters as small price tags (FilterTag.jsx). The pointed end is a
+   clip-path, like the kraft sign's tag (.dy-kraft-remind), so the tag's edge
+   and focus ring are drop shadows on the wrapper, which follow the shape.
+   Contrast (WCAG AA): label #3B2410 on #FFF5E6 13.5:1; muted label #7A6650
+   on #FFF5E6 5.1:1; count #3B2410 on #F6C343 8.9:1 and on #F99605 6.5:1;
+   zero count #5E4A35 on #EFE4D3 6.7:1; selected label #FFFFFF on #3B2410
+   14.5:1; focus ring #C2410C on the page 5.4:1, cream #FFE7C2 inside the
+   espresso tag 12:1.
+   ──────────────────────────────────────────────────────────────────────── */
+
+.dy-ftag-wrap {
+  display: inline-flex; flex-shrink: 0;
+  filter: drop-shadow(0 0 0.6px rgba(110, 75, 30, 0.75)) drop-shadow(0 1px 1.5px rgba(90, 55, 15, 0.16));
+}
+.dy-ftag-wrap[data-on="true"] { filter: drop-shadow(0 2px 3px rgba(40, 20, 5, 0.3)); }
+.dy-ftag-wrap:has(.dy-ftag:focus-visible) {
+  filter: drop-shadow(2.5px 0 0 #C2410C) drop-shadow(-2.5px 0 0 #C2410C) drop-shadow(0 2.5px 0 #C2410C) drop-shadow(0 -2.5px 0 #C2410C);
+}
+
+.dy-ftag {
+  position: relative; display: inline-flex; align-items: center; gap: 10px;
+  height: 40px; padding: 0 7px 0 31px; border: 0; border-radius: 0 9px 9px 0;
+  clip-path: polygon(15px 0, 100% 0, 100% 100%, 15px 100%, 0 50%);
+  background: #FFF5E6; color: #3B2410;
+  font: 650 14.5px/1 var(--font-instrument-sans), sans-serif; white-space: nowrap;
+  cursor: pointer; transition: background-color 0.15s ease, color 0.15s ease;
+}
+/* The punched hole. */
+.dy-ftag::before {
+  content: ""; position: absolute; left: 14px; top: 50%; width: 7px; height: 7px; margin-top: -3.5px;
+  border-radius: 50%; background: #EBDDC6; box-shadow: inset 0 1px 1px rgba(90, 55, 15, 0.3);
+}
+.dy-ftag__count {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 26px; height: 26px; padding: 0 7px; border-radius: 999px;
+  background: #F6C343; color: #3B2410;
+  font: 700 13px/1 var(--font-instrument-sans), sans-serif; font-variant-numeric: tabular-nums;
+}
+.dy-ftag[data-zero="true"] { color: #7A6650; }
+.dy-ftag[data-zero="true"] .dy-ftag__count { background: #EFE4D3; color: #5E4A35; }
+.dy-ftag[data-urgent="true"] .dy-ftag__count { background: #F99605; color: #3B2410; }
+
+.dy-ftag[data-on="true"] { background: #3B2410; color: #FFFFFF; }
+.dy-ftag[data-on="true"]::before { background: #FFF5E6; box-shadow: none; }
+.dy-ftag[data-on="true"] .dy-ftag__count { background: #F99605; color: #3B2410; }
+
+@media (hover: hover) {
+  .dy-ftag:not([data-on="true"]):hover { background: #FBEAD0; }
+}
+.dy-ftag:focus-visible { outline: none; }
+.dy-ftag[data-on="true"]:focus-visible { box-shadow: inset 0 0 0 2px #FFE7C2; }
+
+/* The Today / Upcoming tags under Awaiting pickup. */
+.dy-ftag-wrap--small .dy-ftag { height: 34px; gap: 8px; padding: 0 6px 0 27px; font-size: 13px; clip-path: polygon(13px 0, 100% 0, 100% 100%, 13px 100%, 0 50%); }
+.dy-ftag-wrap--small .dy-ftag::before { left: 12px; width: 6px; height: 6px; margin-top: -3px; }
+.dy-ftag-wrap--small .dy-ftag__count { min-width: 22px; height: 22px; padding: 0 6px; font-size: 12px; }
+
+@media (max-width: 639px) {
+  .dy-ftag { height: 38px; font-size: 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dy-ftag { transition: none; }
+}
+/* Windows high contrast: the system draws the colours; keep the selected tag apparent. */
+@media (forced-colors: active) {
+  .dy-ftag { border: 1px solid ButtonText; clip-path: none; border-radius: 6px; }
+  .dy-ftag[data-on="true"] { outline: 3px solid Highlight; outline-offset: 1px; }
+  .dy-ftag-wrap, .dy-ftag-wrap[data-on="true"] { filter: none; }
+}

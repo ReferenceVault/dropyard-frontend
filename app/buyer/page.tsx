@@ -10,6 +10,7 @@ import { DropCycleProvider } from "@/context/DropCycleContext";
 import { NotificationsProvider } from "@/context/NotificationsContext";
 import { useAuth, type AuthUser } from "@/context/AuthContext";
 import { useSocketEvent } from "@/context/SocketContext";
+import { useClaimsVersion } from "@/context/useClaimsVersion";
 import { apiRequest } from "@/lib/api";
 
 // Backend item shape — used for the seller-items pass-through to
@@ -184,34 +185,32 @@ function AuthedBuyerContent() {
   const [sellerItems, setSellerItems] = useState<ApiItem[]>([]);
   const [sellerItemsLoading, setSellerItemsLoading] = useState(false);
 
+  // Loaded on entering seller mode, then refetched whenever a claim changes:
+  // a buyer's offer, counter or withdrawal (item → CLAIMED, LIVE again, SOLD),
+  // and the seller's own actions from anywhere, the Messages banner included,
+  // with or without the socket (the shared claims version, lib/claimSync).
+  // The loading flag is for the first load; a refresh keeps the rows.
+  const claimsVersion = useClaimsVersion();
+  const sellerItemsLoadedRef = useRef(false);
   useEffect(() => {
-    if (mode !== "seller" || !accessToken) return;
-    setSellerItemsLoading(true);
-    apiRequest<{ items: ApiItem[] }>("/api/items/mine", { token: accessToken })
-      .then(({ items }) => setSellerItems(items))
+    if (mode !== "seller" || !accessToken) { sellerItemsLoadedRef.current = false; return; }
+    let cancelled = false;
+    if (!sellerItemsLoadedRef.current) setSellerItemsLoading(true);
+    apiRequest<{ items: ApiItem[] }>("/api/items/mine", { token: accessToken, dedupe: true })
+      .then(({ items }) => { if (!cancelled) { setSellerItems(items); sellerItemsLoadedRef.current = true; } })
       .catch(() => { /* keep last known list on transient blip */ })
-      .finally(() => setSellerItemsLoading(false));
-  }, [mode, accessToken]);
-
-  // Real-time: when a buyer claim is confirmed (item → CLAIMED), cancelled
-  // (item → LIVE again), or picked up (item → SOLD), the seller's My Items
-  // status pills need to update without waiting for a tab switch. Same goes
-  // for `claim:new` when an item transitions to having a pending claim.
-  const refetchSellerItemsIfSeller = () => {
-    if (mode !== "seller" || !accessToken) return;
-    apiRequest<{ items: ApiItem[] }>("/api/items/mine", { token: accessToken })
-      .then(({ items }) => setSellerItems(items))
-      .catch(() => {});
-  };
-  useSocketEvent("claim:new",     () => refetchSellerItemsIfSeller());
-  useSocketEvent("claim:updated", () => refetchSellerItemsIfSeller());
+      .finally(() => { if (!cancelled) setSellerItemsLoading(false); });
+    return () => { cancelled = true; };
+  }, [mode, accessToken, claimsVersion]);
 
   // Imperative refresh handler the seller dashboard calls after a List-New-Item
   // submission so the My Items tab reflects the new row immediately.
   const refreshSellerItems = async () => {
     if (!accessToken) return;
     try {
-      const { items } = await apiRequest<{ items: ApiItem[] }>("/api/items/mine", { token: accessToken });
+      // dedupe: right after a claim action this rides on the refetch the
+      // claims version has just started, rather than sending a second one.
+      const { items } = await apiRequest<{ items: ApiItem[] }>("/api/items/mine", { token: accessToken, dedupe: true });
       setSellerItems(items);
     } catch {
       /* swallow — the user already saw the success toast from the form */

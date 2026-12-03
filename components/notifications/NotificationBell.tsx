@@ -55,25 +55,37 @@ const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? o
 // "seller": the seller dashboard's orange in every Drop state (icon #C2410C on
 // #FFEDE0 is 4.55:1).
 export type BellTone = "live" | "between" | "seller";
+
+/**
+ * One fill per top-bar theme, shared by the bell's circle and the buyer top
+ * bar's count badges (Saved, Claims) so the two always match (feedback
+ * point 1): the fill, a darker hover, the count text, the bell icon and a
+ * 1.5px edge. The fills were too close to the header to see (1.1:1), so each
+ * is a shade deeper and has an edge of at least 3:1 against what's around it.
+ * Measured against the buyer header (#F3F8F3) and the seller header (white):
+ *   between  fill #FFDDB0 · count #8A4B00 5.3:1 · icon #A35C00 4.0:1 · edge #B86E00 3.7:1
+ *   live     fill #D5E9D1 · count #2C6126 5.8:1 · icon #2C6126 5.8:1 · edge #4E9446 3.5:1
+ *   seller   fill #FFE2CC · count #9A3412 5.9:1 · icon #C2410C 4.2:1 · edge #D9622B 3.7:1
+ * The bell's red unread badge (#CC3B2A, with its own ring) is at least 3.8:1
+ * on every fill.
+ */
+export const HEADER_BADGE: Record<BellTone, { bg: string; bgHover: string; text: string; icon: string; border: string; accent: string }> = {
+  between: { bg: "#FFDDB0", bgHover: "#FFD196", text: "#8A4B00", icon: MC.amberDeep, border: "#B86E00", accent: MC.amberDeep },
+  live:    { bg: "#D5E9D1", bgHover: "#C6E0C1", text: MC.greenDeep, icon: MC.greenDeep, border: "#4E9446", accent: MC.green },
+  seller:  { bg: "#FFE2CC", bgHover: "#FFD5B8", text: "#9A3412", icon: "#C2410C", border: "#D9622B", accent: "#C2410C" },
+};
+const bellTone = (t: BellTone): React.CSSProperties => ({
+  ["--dy-bell-bg" as string]: HEADER_BADGE[t].bg,
+  ["--dy-bell-bg-hover" as string]: HEADER_BADGE[t].bgHover,
+  ["--dy-bell-icon" as string]: HEADER_BADGE[t].icon,
+  ["--dy-bell-accent" as string]: HEADER_BADGE[t].accent,
+  // The edge, so the circle reads against the header (the CSS has none).
+  border: "1.5px solid " + HEADER_BADGE[t].border,
+});
 const BELL_TONE: Record<BellTone, React.CSSProperties> = {
-  live: {
-    ["--dy-bell-bg" as string]: MC.greenMist,
-    ["--dy-bell-bg-hover" as string]: "#D3E7D0",
-    ["--dy-bell-icon" as string]: MC.greenDeep,
-    ["--dy-bell-accent" as string]: MC.green,
-  },
-  between: {
-    ["--dy-bell-bg" as string]: "#FFE4C4", // amberSoft
-    ["--dy-bell-bg-hover" as string]: "#FFD8A8",
-    ["--dy-bell-icon" as string]: MC.amberDeep,
-    ["--dy-bell-accent" as string]: MC.amberDeep,
-  },
-  seller: {
-    ["--dy-bell-bg" as string]: "#FFEDE0",
-    ["--dy-bell-bg-hover" as string]: "#FDDCC6",
-    ["--dy-bell-icon" as string]: "#C2410C",
-    ["--dy-bell-accent" as string]: "#C2410C",
-  },
+  live: bellTone("live"),
+  between: bellTone("between"),
+  seller: bellTone("seller"),
 };
 
 /** "9+" past nine, so the badge stays a small round dot. */

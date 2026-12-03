@@ -10,8 +10,10 @@ import Link from "next/link";
 import { apiRequest, uploadItemPhoto } from "@/lib/api";
 import { wholeAmountText, amountValue, offerAmountProblem } from "@/lib/amountInput";
 import { useSocket, useSocketEvent } from "@/context/SocketContext";
+import { useClaimsVersion } from "@/context/useClaimsVersion";
+import { requestClaimsRefresh } from "@/lib/claimSync";
 import { useNotifications, useRoleConversations } from "@/context/NotificationsContext";
-import { NotificationBell } from "@/components/notifications/NotificationBell";
+import { NotificationBell, HEADER_BADGE } from "@/components/notifications/NotificationBell";
 import { formatPickupDateList, formatPickupWeekday } from "@/lib/pickupDates";
 import { PICKUP_WINDOWS, PICKUP_WINDOW_IDS, selectedPickupWindows } from "@/lib/pickupWindows";
 import { ChatEmojiTray } from "@/components/ChatEmojiTray";
@@ -37,7 +39,7 @@ import { ItemShareButton } from "@/components/share/ItemShareButton";
 import { PickupConfirmedDialog } from "@/components/reviews/PickupConfirmedDialog";
 import { useThreadAutoScroll, NewMessagesPill } from "@/components/messages/useThreadAutoScroll";
 import { ThreadEmptyState, matchesOpenTarget, conversationFromUrl } from "@/components/messages/ThreadEmptyState";
-import { claimPill, isLiveClaim } from "@/components/messages/claimStatus";
+import { claimPill, isLiveClaim, tidyPickupTime, savedPickupAt, savedPickupText, sameTorontoDay } from "@/components/messages/claimStatus";
 import { inboxTime, messageTime, previewText, withDaySeparators } from "@/components/messages/format";
 import { sellerLocationText } from "@/lib/sellerLocation";
 import { BARRHAVEN_NEIGHBOURHOODS } from "@/lib/barrhaven";
@@ -46,6 +48,8 @@ import { CategoryPicker } from "@/components/CategorySelect";
 import { CATEGORIES, QUICK_PICK_VALUES, categoryFor, categoryLabel, categoryEmoji, categoryValueFromLabel, matchesCategory } from "@/lib/categories";
 import { useAuth } from "@/context/AuthContext";
 import { useDropSchedule } from "@/components/home/useDropSchedule";
+import { useDropCycle } from "@/context/DropCycleContext";
+import { KraftStickers, KraftTag, kraftSpoken } from "@/components/kraft/KraftParts";
 import {
   dropOpenHour, dropOpenHourCompact, dropOpenHourBadge,
   dropOpenDay, dropOpenFull,
@@ -87,6 +91,7 @@ import {
   ShieldCheck,
   Settings as SettingsIcon,
   Bookmark, History as HistoryIcon, Store,
+  Hourglass,
 } from "lucide-react";
 
 // Short relative-time string used in inbox previews ("3h ago"). Mirrors the
@@ -252,17 +257,15 @@ const BUYER_ENUM_TO_PAYMENT = {
 //   WAITLISTED -> "waitlisted"     (the seller accepted another buyer; this
 //                                   offer waits in case that sale falls through)
 // REJECTED / CANCELLED / PICKED_UP are filtered out before this runs.
-function adaptBuyerClaim(api) {
+function adaptBuyerClaim(api, now = new Date()) {
   if (!api) return null;
-  // pickupSlot is freeform ("Sat 2pm-4pm") so we split on the first space to
-  // get a day-ish label + time-ish label. Good enough for the row.
-  const slot = String(api.pickupSlot || "").trim();
-  const sp = slot.indexOf(" ");
-  const day = sp > 0 ? slot.slice(0, sp) : slot;
-  const time = sp > 0 ? slot.slice(sp + 1) : "";
-  const SHORT_DAYS = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
-  const todayShort = SHORT_DAYS[new Date().getDay()].toLowerCase();
-  const isToday = day.toLowerCase().startsWith(todayShort);
+  // The pickup time (feedback point 4): only a time saved on the claim
+  // (pickupAt) is a date and time on the card, and only it makes the pickup
+  // "today". The buyer's own pick from the claim form is shown as theirs
+  // ("You suggested: …"). `now` is the page's clock (?simulate= in development).
+  const savedAt = savedPickupAt(api.pickupAt);
+  const saved = savedAt ? savedPickupText(savedAt) : null;
+  const isToday = !!savedAt && sameTorontoDay(savedAt, now);
   // BUG-055 — new lifecycle: PROPOSED (was PENDING) is the "offer pending"
   // state; ACCEPTED (was CONFIRMED) is the "ready for pickup" state.
   let uiStatus;
@@ -288,8 +291,10 @@ function adaptBuyerClaim(api) {
     seller:        api.seller?.name || "Seller",
     sellerAvatar:  api.seller?.avatar || null,
     status:        uiStatus,
-    date:          isToday ? "Today" : (day || null),
-    time:          time || null,
+    date:          saved ? (isToday ? "Today" : saved.day) : null,
+    time:          saved ? saved.clock : null,
+    pickupSaved:   !!saved,
+    suggestion:    saved ? "" : tidyPickupTime(api.pickupSlot),
     // No pickup address: it's private to the seller, who shares it in
     // Messages if and when they choose. The API doesn't send one.
     channel:       "drop",
@@ -1026,6 +1031,9 @@ function SwitchToSellerButton({ onClick, compact = false, unread = 0, round = fa
 function MobileBottomNav({ page, setPage, savedCount, claimsCount, unreadCount = 0, onReset, dropState }) {
   const accent = dropState === "between" ? C.amber : C.green;
   const accentMist = dropState === "between" ? C.amberMist : C.greenMist;
+  // The count badges: white on C.amber was 2.2:1, so between Drops they use
+  // C.amberDeep (5.1:1); live, C.green (4.9:1).
+  const badgeFill = dropState === "between" ? C.amberDeep : C.green;
   const navItems = [
     { id: "discover", label: "Discover", icon: Compass },
     { id: "saved",    label: "Saved",    icon: Heart,         badge: savedCount  > 0 ? savedCount  : null },
@@ -1074,7 +1082,7 @@ function MobileBottomNav({ page, setPage, savedCount, claimsCount, unreadCount =
               <span style={{ position: "relative", display: "inline-flex", alignItems: "center", justifyContent: "center", transform: active ? "scale(1.05)" : "scale(1)" }}>
                 <Ic size={22} strokeWidth={active ? 2.4 : 2}/>
                 {item.badge != null && (
-                  <span style={{ position: "absolute", top: -4, right: -10, minWidth: 16, height: 16, padding: "0 4px", borderRadius: 999, background: accent, color: "#fff", fontFamily: F.head, fontSize: 9, fontWeight: 800, display: "inline-flex", alignItems: "center", justifyContent: "center", border: "1.5px solid " + C.page }}>
+                  <span style={{ position: "absolute", top: -4, right: -10, minWidth: 16, height: 16, padding: "0 4px", borderRadius: 999, background: badgeFill, color: "#fff", fontFamily: F.head, fontSize: 9, fontWeight: 800, display: "inline-flex", alignItems: "center", justifyContent: "center", border: "1.5px solid " + C.page }}>
                     {item.badge > 99 ? "99+" : item.badge}
                   </span>
                 )}
@@ -1180,7 +1188,9 @@ function TopBar({ page, setPage, savedCount, claimsCount, messagesUnread = 0, ot
                     </span>
                   )}
                   {item.badge && (
-                    <span style={{ fontSize: 11, fontWeight: 800, padding: "1px 8px", borderRadius: 20, background: active ? activeColor : C.fawn, color: active ? "#fff" : C.mink }}>{item.badge}</span>
+                    // The bell's fill, text and edge (HEADER_BADGE), selected or not:
+                    // the old fawn chip was 1.1:1 against the header.
+                    <span style={{ fontSize: 11, fontWeight: 800, padding: "0 7px", borderRadius: 20, background: HEADER_BADGE[dropState === "live" ? "live" : "between"].bg, color: HEADER_BADGE[dropState === "live" ? "live" : "between"].text, border: "1px solid " + HEADER_BADGE[dropState === "live" ? "live" : "between"].border }}>{item.badge}</span>
                   )}
                   {active && (
                     <span aria-hidden="true" style={{ position: "absolute", left: tablet || snug ? 8 : 12, right: tablet || snug ? 8 : 12, bottom: 0, height: 3, borderRadius: "3px 3px 0 0", background: activeColor }}/>
@@ -1535,25 +1545,10 @@ function KraftChip({ opensAt }) {
   );
 }
 
-function kraftSpoken(totalSec) {
-  if (totalSec == null) return "Drop opens soon";
-  const mins = Math.floor(totalSec / 60);
-  if (mins < 1) return "Drop opens in less than a minute";
-  const d = Math.floor(mins / 1440), h = Math.floor((mins % 1440) / 60), m = mins % 60;
-  const part = (v, w) => v + " " + w + (v === 1 ? "" : "s");
-  return "Drop opens in " + [d > 0 && part(d, "day"), (d > 0 || h > 0) && part(h, "hour"), part(m, "minute")].filter(Boolean).join(", ");
-}
-
 function KraftSign({ totalSec, opensAt, reminded, onRemindMe }) {
-  // At least an hour left: DAYS / HRS / MIN. Under an hour: HRS / MIN / SEC,
-  // with the seconds ticking. "--" until the schedule is known.
-  const known = totalSec != null;
-  const s = known ? totalSec : 0;
-  const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
-  const pad = (n) => String(n).padStart(2, "0");
-  const stickers = known && s < 3600
-    ? [{ n: pad(h), u: "HRS" }, { n: pad(m), u: "MIN" }, { n: pad(sec), u: "SEC" }]
-    : [{ n: known ? String(d) : "-", u: d === 1 ? "DAY" : "DAYS" }, { n: known ? pad(h) : "--", u: "HRS" }, { n: known ? pad(m) : "--", u: "MIN" }];
+  // The stickers, the spoken sentence and the tag are shared with the
+  // seller's My items sign (components/kraft/KraftParts.jsx). "--" until the
+  // schedule is known.
   // "Saturday, 8:00 AM" (Toronto).
   const when = opensAt ? dropDayOf(opensAt) + ", " + dropTimeOf(opensAt) : "";
   return (
@@ -1562,16 +1557,9 @@ function KraftSign({ totalSec, opensAt, reminded, onRemindMe }) {
         <div className="dy-kraft-title">
           <span className="dy-kraft-hand" aria-hidden="true">Drop opens in</span>
           <span className="dy-kraft-small" aria-hidden="true">Don&apos;t miss it</span>
-          <span className="dy-kraft-sr">{kraftSpoken(known ? totalSec : null)}</span>
+          <span className="dy-kraft-sr">{kraftSpoken(totalSec)}</span>
         </div>
-        <ul className="dy-kraft-stickers" aria-hidden="true">
-          {stickers.map((st) => (
-            <li key={st.u} className="dy-kraft-sticker">
-              <span className="dy-kraft-sticker__num">{st.n}</span>
-              <span className="dy-kraft-sticker__unit">{st.u}</span>
-            </li>
-          ))}
-        </ul>
+        <KraftStickers totalSec={totalSec}/>
         <span className="dy-kraft-spacer" aria-hidden="true"/>
         <div className="dy-kraft-when">
           <span className="dy-kraft-small">Doors open</span>
@@ -1579,9 +1567,9 @@ function KraftSign({ totalSec, opensAt, reminded, onRemindMe }) {
         </div>
         {/* Opens the reminder settings, as before; once they're on it reads
             "Reminders enabled" on the darker "pressed" brown. */}
-        <button type="button" onClick={onRemindMe} aria-haspopup="dialog" className="dy-kraft-remind" data-on={reminded ? "true" : undefined}>
+        <KraftTag onClick={onRemindMe} aria-haspopup="dialog" data-on={reminded ? "true" : undefined}>
           {reminded ? <><Check size={15} strokeWidth={2.4} aria-hidden="true"/> Reminders enabled</> : <><Bell size={15} strokeWidth={2.2} aria-hidden="true"/> Remind me</>}
-        </button>
+        </KraftTag>
       </div>
     </div>
   );
@@ -2889,8 +2877,8 @@ function myClaimLabels(kind, claim, sellerName, listedPrice) {
   };
   if (kind === "accepted") return {
     tone: CLAIM_TONE.green, Icon: Check,
-    badge: "Item claimed", cta: "Pick up pending",
-    status: "Item claimed · pick up pending",
+    badge: "Item claimed", cta: "Pickup pending",
+    status: "Item claimed · pickup pending",
     note: seller + " accepted at " + amount + ". Arrange the pickup in Messages.",
     link: "Arrange pickup in Messages",
   };
@@ -2950,7 +2938,7 @@ function ItemCard({ item, saved, onToggleSave, onOpen, onClaimNow, index, liveMo
   // Only the first and last use the overlay. A claim the seller accepted
   // is still in progress, so it keeps the card readable and reports its
   // stage the way a pending claim does: a badge ("Item claimed") and a
-  // parked CTA ("Pick up pending").
+  // parked CTA ("Pickup pending").
   const isPurchasedByMe = purchasedByMe === true;
   const isClaimedByMe = (claimedByMe === true || claimKind === "accepted") && !isPurchasedByMe;
   // An accepted claim makes the item RESERVED, which adapts to "claimed".
@@ -3208,7 +3196,7 @@ function ItemCard({ item, saved, onToggleSave, onOpen, onClaimNow, index, liveMo
               : hasPendingOffer
                 ? (isCountered ? <><RefreshCw size={16}/> {claimUi.cta}</> : <><Clock size={16}/> Waiting for seller</>)
                 : isClaimedByMe
-                  ? <><Clock size={16}/> Pick up pending</>
+                  ? <><Clock size={16}/> Pickup pending</>
                   : <><ShoppingBag size={16} strokeWidth={2}/> {ctaLabel}</>}
         </button>
       </div>
@@ -5248,6 +5236,13 @@ function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller,
                 {questions.map((qa) => {
                   const askerName = qa.askerName || "Buyer";
                   const answered  = !!qa.answer;
+                  // The seller who answered (feedback point 7): their own photo,
+                  // chosen avatar or initials, "First L.", and a Seller badge
+                  // ("You" when it's the signed-in seller's own item). An older
+                  // API without answeredBy falls back to "Seller" and initials.
+                  const answerer = qa.answeredBy || null;
+                  const answererName = answerer?.name || "Seller";
+                  const answerIsMine = !!(answerer && currentUserId && answerer.id === currentUserId);
                   return (
                     <div key={qa.id} style={{ padding: 16, borderRadius: 14, background: C.sand, border: "1px solid " + C.fawn }}>
                       {/* Question */}
@@ -5268,12 +5263,13 @@ function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller,
                           question doesn't render as a blank reply block. */}
                       {answered ? (
                         <div style={{ display: "flex", alignItems: "flex-start", gap: 10, paddingLeft: 10, borderLeft: "2px solid " + accent + "40" }}>
-                          <div style={{ width: 26, height: 26, borderRadius: "50%", background: accent, color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                            <User size={13}/>
-                          </div>
+                          <UserAvatar avatar={answerer?.avatar || null} name={answererName} size={28} decorative initialsBg={avatarBg(answererName)} fontFamily={D.font} fontWeight={600} fontSize={10}/>
                           <div style={{ flex: 1 }}>
                             <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 3, flexWrap: "wrap" }}>
-                              <span style={{ fontFamily: D.font, fontSize: 12, fontWeight: 700, color: accent }}>Seller</span>
+                              <span style={{ fontFamily: D.font, fontSize: 12, fontWeight: 700, color: C.ink }}>{answerer ? answererName : "Seller"}</span>
+                              {answerer && (
+                                <span style={{ fontFamily: D.font, fontSize: 9, fontWeight: 600, padding: "1px 6px", borderRadius: 4, background: C.greenMist, color: C.greenDeep, letterSpacing: "0.05em" }}>{answerIsMine ? "YOU" : "SELLER"}</span>
+                              )}
                               <span style={{ fontFamily: D.font, fontSize: 10, fontWeight: 600, color: C.ash }}>· {relativeTimeShort(qa.answeredAt)}</span>
                             </div>
                             <p style={{ fontFamily: D.font, fontSize: 13, fontWeight: 500, color: C.mink, lineHeight: 1.6 }}>{qa.answer}</p>
@@ -5710,6 +5706,9 @@ function ClaimsPage({ claims, setClaims, onBrowse, onBack, onGoToMessages, onOpe
   }, [highlightId, onClearHighlight]);
   const [toast, setToast] = useState(null);
   const [cancelTarget, setCancelTarget] = useState(null);
+  // Withdrawing a pending claim (the client's wording, matching the Messages
+  // banner): "offer", or "claim" when it's at the full asking price.
+  const withdrawWord = (c) => (typeof c.listedPrice === "number" && c.price >= c.listedPrice ? "claim" : "offer");
   const [ratingId, setRatingId] = useState(null);
   const [ratingStars, setRatingStars] = useState(0);
   const [ratingNote, setRatingNote] = useState("");
@@ -5717,7 +5716,8 @@ function ClaimsPage({ claims, setClaims, onBrowse, onBack, onGoToMessages, onOpe
   const stageInfo = {
     "pickup-today":     { label: "Pickup today",      color: C.claret,    bg: C.claretMist, icon: Clock       },
     "pickup-overdue":   { label: "Pickup overdue",    color: C.amberDeep, bg: C.amberMist,  icon: AlertCircle },
-    "pickup-scheduled": { label: "Scheduled",         color: C.greenDeep, bg: C.greenMist,  icon: CheckCircle },
+    // Accepted, not today: the same words and icon as the Messages pill.
+    "pickup-scheduled": { label: "Pickup pending",    color: C.greenDeep, bg: C.greenMist,  icon: Clock       },
     "offer-pending":    { label: "Offer pending",     color: C.amberDeep, bg: C.amberMist,  icon: RefreshCw   },
     "waitlisted":       { label: "Waitlisted",        color: C.amberDeep, bg: C.amberMist,  icon: Clock       },
     "completed":        { label: "Completed",         color: C.ash,       bg: C.sand,       icon: Check       },
@@ -5816,7 +5816,7 @@ function ClaimsPage({ claims, setClaims, onBrowse, onBack, onGoToMessages, onOpe
     flash(claim.status === "waitlisted"
       ? "You left the waitlist for " + claim.t + "."
       : claim.status === "offer-pending"
-      ? "Claim on " + claim.t + " waived. Item released."
+      ? "Your " + withdrawWord(claim) + " on " + claim.t + " was withdrawn."
       : "Claim on " + claim.t + " cancelled. Item released.");
     // Skip the backend call for demo claims (no real id on the server) and for
     // unauth'd preview mode. Real wiring fires PATCH /api/claims/:id/cancel.
@@ -5920,7 +5920,9 @@ function ClaimsPage({ claims, setClaims, onBrowse, onBack, onGoToMessages, onOpe
   };
 
   const todayCount     = claims.filter(c => c.status === "pickup-today" || c.status === "pickup-overdue").length;
-  const scheduledCount = claims.filter(c => c.status === "pickup-scheduled").length;
+  // Accepted claims not due today (those are under Pickup today), so each
+  // accepted claim is counted once, under the label its card shows.
+  const pickupPendingCount = claims.filter(c => c.status === "pickup-scheduled").length;
   const pendingCount   = claims.filter(c => c.status === "offer-pending").length;
   // Completed = the buyer's PICKED_UP claims (completedTotal, counted by the
   // root from /api/claims/mine — they live in History, not in this list) plus
@@ -5931,7 +5933,7 @@ function ClaimsPage({ claims, setClaims, onBrowse, onBack, onGoToMessages, onOpe
 
   const stats = [
     { label: "Pickup today",   value: todayCount,     icon: Clock,       color: C.claret,    bg: C.claretMist, urgent: todayCount > 0 },
-    { label: "Scheduled",      value: scheduledCount, icon: Calendar,    color: C.greenDeep, bg: C.greenMist,  urgent: false },
+    { label: "Pickup pending", value: pickupPendingCount, icon: Clock,   color: C.greenDeep, bg: C.greenMist,  urgent: false },
     { label: "Offer pending",  value: pendingCount,   icon: RefreshCw,   color: C.amberDeep, bg: C.amberMist,  urgent: false },
     { label: "Completed",      value: completedCount, icon: Star,        color: C.greenDeep, bg: C.greenMist,  urgent: false },
   ];
@@ -5962,7 +5964,6 @@ function ClaimsPage({ claims, setClaims, onBrowse, onBack, onGoToMessages, onOpe
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           {claims.map((c, idx) => {
             const stage = stageInfo[c.status] || stageInfo["pickup-scheduled"];
-            const StageIcon = stage.icon;
             const urgent = c.status === "pickup-today" || c.status === "pickup-overdue";
             const isRating = ratingId === c.id;
 
@@ -5977,173 +5978,143 @@ function ClaimsPage({ claims, setClaims, onBrowse, onBack, onGoToMessages, onOpe
                     </div>
                   </div>
                 )}
-                {/* Urgent banner — only for pickup-today, not overdue (which has its own amber strip above) */}
-                {c.status === "pickup-today" && (
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12, paddingBottom: 12, borderBottom: "1px solid " + C.claret + "20" }}>
-                    <span style={{ width: 10, height: 10, borderRadius: "50%", background: C.claret, boxShadow: "0 0 0 3px " + C.claret + "35", animation: "pulseGreen 2s infinite" }}/>
-                    <span style={{ fontFamily: F.head, fontSize: 11, fontWeight: 800, color: C.claret, letterSpacing: "0.1em", textTransform: "uppercase" }}>Pickup today</span>
-                    <span style={{ fontFamily: F.head, fontSize: 11, fontWeight: 700, color: C.claret }}>at {c.time}</span>
-                  </div>
-                )}
-
-                <div style={{ display: "flex", alignItems: isMobile ? "flex-start" : "center", gap: isMobile ? 12 : 20, flexWrap: isMobile ? "wrap" : "nowrap" }}>
-                  <div style={{ width: isMobile ? 72 : 104, height: isMobile ? 72 : 104, flexShrink: 0, borderRadius: 18, background: "linear-gradient(135deg, " + C.sand + ", " + C.fawn + ")", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, overflow: "hidden" }}>
-                    <ItemImage src={c.img || c.e} emojiSize={52}/>
-                  </div>
-
-                  <div style={{ flex: isMobile ? "1 1 calc(100% - 84px)" : 1, minWidth: 0 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 6, flexWrap: "wrap" }}>
-                      <h3 style={{ fontFamily: F.head, fontSize: isMobile ? 18 : 22, fontWeight: 800, color: C.ink, letterSpacing: "-0.015em", overflowWrap: "anywhere" }}>{c.t}</h3>
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontFamily: F.head, fontSize: 13, fontWeight: 800, padding: "5px 13px", borderRadius: 999, background: stage.bg, color: stage.color, letterSpacing: "0.02em" }}>
-                        <StageIcon size={13}/> {stage.label}
-                      </span>
-                    </div>
-                    <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
-                      <span style={{ fontFamily: F.head, fontSize: isMobile ? 24 : 28, fontWeight: 900, color: priceColor(c.price, C.green), letterSpacing: "-0.02em" }}>{priceText(c.price)}</span>
-                      <span style={{ fontFamily: F.head, fontSize: 15, fontWeight: 600, color: C.mink, display: "flex", alignItems: "center", gap: 5 }}>
-                        <UserAvatar avatar={c.sellerAvatar} name={c.seller} size={20} decorative initialsBg={avatarBg(c.seller)} fontFamily={F.head} fontSize={8}/> {c.seller}
-                      </span>
-                    </div>
-                    {!urgent && (c.date || c.time) && c.status !== "offer-pending" && (
-                      <div style={{ display: "flex", alignItems: "center", gap: 14, marginTop: 8, flexWrap: "wrap" }}>
-                        <span style={{ fontFamily: F.body, fontSize: 12, fontWeight: 600, color: C.mink, display: "flex", alignItems: "center", gap: 4 }}>
-                          <Calendar size={11}/> {c.date} {c.time && "· " + c.time}
-                        </span>
+                {/* The card (client redesign, feedback point 3): photo · title,
+                    price · seller · one pill that says where the claim stands ·
+                    the actions. "Pickup today" is the pill now, not a strip. */}
+                {(() => {
+                  const sellerShort = shortName(c.seller);
+                  const sellerFirst = sellerShort.split(" ")[0];
+                  const fullPrice = typeof c.listedPrice === "number" && c.price >= c.listedPrice;
+                  const AMBER = { bg: "#FFE4C4", color: "#8A4B00" };            // 5.6:1
+                  const GREEN = { bg: C.greenMist, color: C.greenDeep };          // 6.2:1
+                  const RED   = { bg: C.claretMist, color: "#B83324" };           // 5.2:1
+                  const pill =
+                      c.status === "offer-pending" && c.iMadeTheOffer ? { tone: AMBER, Icon: Clock, text: (fullPrice ? "Claim" : "Offer") + " pending \u00B7 Waiting for " + sellerFirst + " to respond" }
+                    : c.status === "offer-pending" ? { tone: AMBER, Icon: RefreshCw, text: sellerFirst + " countered \u00B7 Your turn to respond" }
+                    : c.status === "waitlisted" ? { tone: AMBER, Icon: Hourglass, text: "Waitlisted \u00B7 If the sale falls through, your offer is active again" }
+                    : c.status === "pickup-today" ? { tone: RED, Icon: Clock, text: "Pickup today" + (c.time ? " \u00B7 " + c.time : "") }
+                    : c.status === "pickup-scheduled" ? { tone: GREEN, Icon: Clock, text: "Pickup pending" }
+                    : c.status === "completed" ? { tone: GREEN, Icon: CheckCircle, text: "Picked up \u00B7 You confirmed pickup" }
+                    : c.status === "pickup-overdue" ? { tone: AMBER, Icon: AlertCircle, text: "Pickup overdue" }
+                    : { tone: GREEN, Icon: CheckCircle, text: stage.label };
+                  // The pickup line (point 4) on an accepted claim not due today:
+                  // the saved time, or the buyer's own suggestion. Demo claims (no
+                  // pickupSaved) keep their date.
+                  const pickupLine = c.status === "pickup-scheduled"
+                    ? (c.pickupSaved === false ? (c.suggestion ? "You suggested: " + c.suggestion : null) : (c.date || c.time ? [c.date, c.time].filter(Boolean).join(" \u00B7 ") : null))
+                    : null;
+                  // The way to the conversation, on every card (the old
+                  // "Waiting for seller response" chip was never a link).
+                  const openThread = () => { if (onOpenThread) onOpenThread(c.t); else if (onGoToMessages) onGoToMessages(); };
+                  const base = { minHeight: 44, padding: "10px 18px", borderRadius: 999, fontFamily: F.head, fontSize: 14, fontWeight: 800, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 7, whiteSpace: "nowrap", flex: isMobile ? "1 1 0" : "0 0 auto" };
+                  const danger  = { ...base, border: "1.5px solid " + C.claret + "55", background: C.paper, color: C.claret };
+                  const primary = { ...base, border: "none", background: C.green, color: "#fff", boxShadow: "0 2px 0 " + C.greenDeep };
+                  const outline = { ...base, border: "1.5px solid " + C.green + "66", background: C.paper, color: C.greenDeep };
+                  const messageBtn = (
+                    <button type="button" onClick={openThread} aria-label={"Message " + sellerShort} title={"Message " + sellerShort}
+                      style={{ width: 44, height: 44, flex: "0 0 44px", borderRadius: 999, border: "1.5px solid " + C.fawn, background: C.paper, color: C.mink, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+                      <MessageCircle size={18} aria-hidden="true"/>
+                    </button>
+                  );
+                  let actions = null;
+                  if (isRating) actions = null;
+                  else if (c.status === "offer-pending" && c.iMadeTheOffer) {
+                    // Withdraw offer / Withdraw claim: PATCH /cancel, the same
+                    // action and words as the Messages banner. Asks first.
+                    actions = <>{messageBtn}<button type="button" onClick={() => setCancelTarget(c)} title={"Withdraw your " + withdrawWord(c) + " so other neighbours can take the item"} style={danger}><X size={16} aria-hidden="true"/> Withdraw {withdrawWord(c)}</button></>;
+                  } else if (c.status === "offer-pending") {
+                    actions = counterClaimId === c.id ? (
+                      <>
+                        <span style={{ fontFamily: F.head, fontSize: 15, fontWeight: 800, color: C.ink }} aria-hidden="true">$</span>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="off"
+                          aria-label="Your counter, in dollars"
+                          value={counterDraftAmt}
+                          onChange={e => setCounterDraftAmt(wholeAmountText(e.target.value))}
+                          onKeyDown={e => { if (e.key === "Enter" && !offerAmountProblem(counterDraftAmt)) submitCounterFromClaim(c); }}
+                          aria-invalid={offerAmountProblem(counterDraftAmt) ? true : undefined}
+                          aria-describedby={offerAmountProblem(counterDraftAmt) ? "claim-counter-hint-" + c.id : undefined}
+                          placeholder={String(c.price || 1)}
+                          autoFocus
+                          style={{ width: 90, minHeight: 44, padding: "8px 12px", borderRadius: 12, border: "1.5px solid " + C.fawn, fontFamily: F.head, fontSize: 15, fontWeight: 700, color: C.ink, outline: "none", background: C.paper }}
+                        />
+                        <button type="button" onClick={() => submitCounterFromClaim(c)} disabled={!!offerAmountProblem(counterDraftAmt)} aria-describedby={offerAmountProblem(counterDraftAmt) ? "claim-counter-hint-" + c.id : undefined} style={{ ...primary, cursor: offerAmountProblem(counterDraftAmt) ? "not-allowed" : "pointer", opacity: offerAmountProblem(counterDraftAmt) ? 0.5 : 1 }}>Send</button>
+                        <button type="button" onClick={() => { setCounterClaimId(null); setCounterDraftAmt(""); }} style={{ ...base, border: "1.5px solid " + C.fawn, background: C.paper, color: C.mink }}>Cancel</button>
+                        <AmountHint id={"claim-counter-hint-" + c.id} problem={offerAmountProblem(counterDraftAmt)}/>
+                      </>
+                    ) : (
+                      <>
+                        <button type="button" onClick={() => acceptCounter(c)} style={{ ...primary, ...(isMobile ? { flex: "1 1 100%" } : {}) }}><CheckCircle size={16} aria-hidden="true"/> Accept ${c.price}</button>
+                        {messageBtn}
+                        <button type="button" onClick={() => { setCounterClaimId(c.id); setCounterDraftAmt(String(c.price || 1)); }} style={outline}><RefreshCw size={15} aria-hidden="true"/> Counter</button>
+                        <button type="button" onClick={() => declineCounter(c)} style={danger}>Decline</button>
+                      </>
+                    );
+                  } else if (c.status === "waitlisted") {
+                    actions = <>{messageBtn}<button type="button" onClick={() => setCancelTarget(c)} title="Take your offer off the waitlist" style={danger}><X size={16} aria-hidden="true"/> Leave waitlist</button></>;
+                  } else if (c.status === "pickup-today" || c.status === "pickup-scheduled") {
+                    // Confirm pickup asks first (PickupConfirmDialog); Cancel only
+                    // before the day, as before.
+                    actions = (
+                      <>
+                        {messageBtn}
+                        {c.status === "pickup-scheduled" && <button type="button" onClick={() => setCancelTarget(c)} style={danger}>Cancel</button>}
+                        {c.buyerConfirmedReceipt ? (
+                          <span style={{ ...base, cursor: "default", background: C.greenMist, color: C.greenDeep, fontWeight: 700 }}><CheckCircle size={15} aria-hidden="true"/> Pickup confirmed</span>
+                        ) : (
+                          <button type="button" onClick={() => setPickupTarget(c)} disabled={confirmingId === c.id} style={primary}><CheckCircle size={16} aria-hidden="true"/> Confirm pickup</button>
+                        )}
+                      </>
+                    );
+                  } else if (c.status === "completed") {
+                    actions = messageBtn;
+                  } else if (c.status === "pickup-overdue") {
+                    actions = (
+                      <>
+                        {messageBtn}
+                        <button type="button" onClick={() => requestReschedule(c)} style={{ ...base, border: "1.5px solid " + C.fawn, background: C.paper, color: C.mink }}><RefreshCw size={15} aria-hidden="true"/> Request reschedule</button>
+                        <button type="button" onClick={() => releaseClaim(c)} style={danger}>Release</button>
+                        {c.buyerConfirmedReceipt ? null : <button type="button" onClick={() => setPickupTarget(c)} disabled={confirmingId === c.id} style={primary}><CheckCircle size={16} aria-hidden="true"/> Confirm pickup</button>}
+                      </>
+                    );
+                  }
+                  return (
+                    <div style={{ display: "flex", alignItems: "center", gap: isMobile ? 14 : 20, flexWrap: isMobile ? "wrap" : "nowrap" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: isMobile ? 12 : 18, flex: "1 1 auto", minWidth: 0 }}>
+                        <div style={{ width: isMobile ? 72 : 88, height: isMobile ? 72 : 88, flexShrink: 0, borderRadius: 16, background: "linear-gradient(135deg, " + C.sand + ", " + C.fawn + ")", display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
+                          <ItemImage src={c.img || c.e} emojiSize={44}/>
+                        </div>
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <h3 style={{ fontFamily: F.head, fontSize: isMobile ? 17 : 19, fontWeight: 800, color: C.ink, letterSpacing: "-0.015em", overflowWrap: "anywhere", lineHeight: 1.25 }}>{c.t}</h3>
+                          <p style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 4 }}>
+                            <span style={{ fontFamily: F.head, fontSize: isMobile ? 22 : 24, fontWeight: 900, color: priceColor(c.price, C.green), letterSpacing: "-0.02em" }}>{priceText(c.price)}</span>
+                            <span aria-hidden="true" style={{ width: 4, height: 4, borderRadius: "50%", background: C.smoke }}/>
+                            <span style={{ fontFamily: F.head, fontSize: 14, fontWeight: 600, color: C.mink, display: "inline-flex", alignItems: "center", gap: 6 }}>
+                              <UserAvatar avatar={c.sellerAvatar} name={c.seller} size={22} decorative initialsBg={avatarBg(c.seller)} fontFamily={F.head} fontSize={9}/> {sellerShort}
+                            </span>
+                          </p>
+                          {pickupLine && (
+                            <p style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 4, fontFamily: F.body, fontSize: 13, fontWeight: 600, color: C.mink }}>
+                              <Calendar size={13} aria-hidden="true"/> {pickupLine}
+                            </p>
+                          )}
+                          <p style={{ marginTop: 8 }}>
+                            <span style={{ display: "inline-flex", alignItems: "center", gap: 6, maxWidth: "100%", padding: "5px 12px", borderRadius: 999, background: pill.tone.bg, color: pill.tone.color, fontFamily: F.head, fontSize: 12.5, fontWeight: 800, lineHeight: 1.35 }}>
+                              <pill.Icon size={14} aria-hidden="true" style={{ flexShrink: 0 }}/> <span>{pill.text}</span>
+                            </span>
+                          </p>
+                        </div>
                       </div>
-                    )}
-                  </div>
-
-                  {/* Actions — right side */}
-                  <div style={{ display: "flex", gap: 8, flexShrink: isMobile ? 1 : 0, flexWrap: "wrap", justifyContent: isMobile ? "flex-start" : "flex-end", width: isMobile ? "100%" : undefined }}>
-                    {(c.status === "pickup-today" || c.status === "pickup-scheduled") && !isRating && (
-                      <>
-                        {/* The buyer's "Confirm pickup": after the "Confirm
-                            pickup?" dialog it completes the sale (PICKED_UP),
-                            the same end state as the seller's Mark picked up. */}
-                        {c.buyerConfirmedReceipt ? (
-                          <span style={{ padding: "9px 14px", borderRadius: 999, background: C.greenMist || "#dcfce7", color: C.greenDeep || "#15803d", fontFamily: F.head, fontSize: 12, fontWeight: 700, display: "flex", alignItems: "center", gap: 5, maxWidth: "100%" }}>
-                            <CheckCircle size={13}/> Pickup confirmed — waiting for seller
-                          </span>
-                        ) : (
-                          <button onClick={() => setPickupTarget(c)} disabled={confirmingId === c.id} className="cta-primary" style={{ minHeight: 44, padding: "9px 16px", borderRadius: 999, border: "none", background: C.green, color: "#fff", fontFamily: F.head, fontSize: 12, fontWeight: 800, cursor: "pointer", display: "flex", alignItems: "center", gap: 5, boxShadow: "0 2px 0 " + C.greenDeep }}>
-                            <CheckCircle size={13}/> Confirm pickup
-                          </button>
-                        )}
-                        <button onClick={() => { if (onOpenThread) onOpenThread(c.t); else if (onGoToMessages) onGoToMessages(); }} title="Open the message thread with the seller" style={{ minHeight: 44, padding: "9px 14px", borderRadius: 999, border: "1.5px solid " + C.fawn, background: C.paper, color: C.mink, fontFamily: F.head, fontSize: 12, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", gap: 5 }}>
-                          <MessageCircle size={13}/> Message
-                        </button>
-                        {c.status === "pickup-scheduled" && (
-                          <>
-                            <button onClick={() => setCancelTarget(c)} style={{ minHeight: 44, padding: "9px 14px", borderRadius: 999, border: "1.5px solid " + C.claret + "40", background: C.paper, color: C.claret, fontFamily: F.head, fontSize: 12, fontWeight: 700, cursor: "pointer" }}>Cancel</button>
-                          </>
-                        )}
-                      </>
-                    )}
-                    {c.status === "completed" && !isRating && (
-                      <>
-                        <span style={{ padding: "9px 14px", borderRadius: 999, background: C.greenMist || "#dcfce7", color: C.greenDeep || "#15803d", fontFamily: F.head, fontSize: 12, fontWeight: 700, display: "flex", alignItems: "center", gap: 5, maxWidth: "100%" }}>
-                          <CheckCircle size={13}/> Pickup confirmed
-                        </span>
-                        <button onClick={() => { if (onOpenThread) onOpenThread(c.t); else if (onGoToMessages) onGoToMessages(); }} title="Open the message thread with the seller" style={{ minHeight: 44, padding: "9px 14px", borderRadius: 999, border: "1.5px solid " + C.fawn, background: C.paper, color: C.mink, fontFamily: F.head, fontSize: 12, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", gap: 5 }}>
-                          <MessageCircle size={13}/> Message
-                        </button>
-                      </>
-                    )}
-                    {c.status === "pickup-overdue" && !isRating && (
-                      <>
-                        {c.buyerConfirmedReceipt ? (
-                          <span style={{ padding: "9px 14px", borderRadius: 999, background: C.greenMist || "#dcfce7", color: C.greenDeep || "#15803d", fontFamily: F.head, fontSize: 12, fontWeight: 700, display: "flex", alignItems: "center", gap: 5, maxWidth: "100%" }}>
-                            <CheckCircle size={13}/> Pickup confirmed — waiting for seller
-                          </span>
-                        ) : (
-                          <button onClick={() => setPickupTarget(c)} disabled={confirmingId === c.id} className="cta-primary" style={{ minHeight: 44, padding: "9px 16px", borderRadius: 999, border: "none", background: C.green, color: "#fff", fontFamily: F.head, fontSize: 12, fontWeight: 800, cursor: "pointer", display: "flex", alignItems: "center", gap: 5, boxShadow: "0 2px 0 " + C.greenDeep }}>
-                            <CheckCircle size={13}/> Confirm pickup
-                          </button>
-                        )}
-                        <button onClick={() => requestReschedule(c)} style={{ minHeight: 44, padding: "9px 14px", borderRadius: 999, border: "1.5px solid " + C.fawn, background: C.paper, color: C.mink, fontFamily: F.head, fontSize: 12, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", gap: 5 }}>
-                          <RefreshCw size={13}/> Request reschedule
-                        </button>
-                        <button onClick={() => releaseClaim(c)} style={{ minHeight: 44, padding: "9px 14px", borderRadius: 999, border: "1.5px solid " + C.claret + "40", background: C.paper, color: C.claret, fontFamily: F.head, fontSize: 12, fontWeight: 700, cursor: "pointer" }}>
-                          Release
-                        </button>
-                      </>
-                    )}
-                    {/* BUG-055.1 — PROPOSED claim. Action buttons ONLY when
-                        the seller made the last offer (it's my turn). If I
-                        made the last offer, show "Waiting for seller" pill. */}
-                    {c.status === "offer-pending" && c.iMadeTheOffer && (
-                      <>
-                        {/* "Waiting for seller…" read as a clipped string —
-                            the ellipsis was literal text, not overflow. Full
-                            wording now, outlined rather than filled, with the
-                            chevron the design puts on it. Still a span: it was
-                            never clickable and that hasn't changed. */}
-                        <span style={{ fontFamily: F.head, fontSize: isMobile ? 14 : 15, fontWeight: 700, color: C.amberDeep, padding: isMobile ? "10px 14px" : "12px 18px", background: C.paper, borderRadius: isMobile ? 22 : 999, border: "1.5px solid " + C.amber + "66", display: "flex", alignItems: "center", gap: 8, whiteSpace: isMobile ? "normal" : "nowrap", maxWidth: "100%", minHeight: 44, boxSizing: "border-box" }}>
-                          <Clock size={16}/> Waiting for seller response
-                          <ChevronRight size={16} style={{ opacity: 0.75 }}/>
-                        </span>
-                        {/* Waive — the buyer's way out while the offer is still
-                            with the seller. Without it the only exits were the
-                            seller answering or the 36-hour expiry, which left a
-                            listed-price claim holding the item RESERVED against
-                            a buyer who had already moved on. Same confirm modal
-                            and same PATCH /cancel as a scheduled pickup. */}
-                        <button onClick={() => setCancelTarget(c)} title="Release this claim so other neighbours can take the item" style={{ padding: "12px 18px", borderRadius: 999, border: "1.5px solid " + C.claret + "40", background: C.paper, color: C.claret, fontFamily: F.head, fontSize: 15, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", gap: 7, whiteSpace: "nowrap" }}>
-                          <X size={16}/> Waive item
-                        </button>
-                      </>
-                    )}
-                    {/* Waitlisted: the seller accepted another buyer. Nothing
-                        to answer; if that sale falls through this offer is
-                        active again. The buyer can leave the waitlist. */}
-                    {c.status === "waitlisted" && (
-                      <>
-                        <span style={{ fontFamily: F.head, fontSize: isMobile ? 14 : 15, fontWeight: 700, color: C.amberDeep, padding: isMobile ? "10px 14px" : "12px 18px", background: C.paper, borderRadius: isMobile ? 22 : 999, border: "1.5px solid " + C.amber + "66", display: "flex", alignItems: "center", gap: 8, whiteSpace: "normal", maxWidth: "100%", minHeight: 44, boxSizing: "border-box" }}>
-                          <Clock size={16}/> On the waitlist: if the sale falls through, your offer is active again
-                        </span>
-                        <button onClick={() => setCancelTarget(c)} title="Take your offer off the waitlist" style={{ padding: "12px 18px", borderRadius: 999, border: "1.5px solid " + C.claret + "40", background: C.paper, color: C.claret, fontFamily: F.head, fontSize: 15, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", gap: 7, whiteSpace: "nowrap" }}>
-                          <X size={16}/> Leave waitlist
-                        </button>
-                      </>
-                    )}
-                    {c.status === "offer-pending" && !c.iMadeTheOffer && (
-                      counterClaimId === c.id ? (
-                        <>
-                          <span style={{ fontFamily: F.head, fontSize: 13, fontWeight: 800, color: C.ink }}>$</span>
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            autoComplete="off"
-                            aria-label="Your counter, in dollars"
-                            value={counterDraftAmt}
-                            onChange={e => setCounterDraftAmt(wholeAmountText(e.target.value))}
-                            onKeyDown={e => { if (e.key === "Enter" && !offerAmountProblem(counterDraftAmt)) submitCounterFromClaim(c); }}
-                            aria-invalid={offerAmountProblem(counterDraftAmt) ? true : undefined}
-                            aria-describedby={offerAmountProblem(counterDraftAmt) ? "claim-counter-hint-" + c.id : undefined}
-                            placeholder={String(c.price || 1)}
-                            autoFocus
-                            style={{ width: 80, padding: "7px 10px", borderRadius: 8, border: "1.5px solid " + C.fawn, fontFamily: F.head, fontSize: 13, fontWeight: 700, color: C.ink, outline: "none", background: C.paper }}
-                          />
-                          <button onClick={() => submitCounterFromClaim(c)} disabled={!!offerAmountProblem(counterDraftAmt)} aria-describedby={offerAmountProblem(counterDraftAmt) ? "claim-counter-hint-" + c.id : undefined} className="cta-primary" style={{ minHeight: 44, padding: "8px 12px", borderRadius: 8, border: "none", background: C.green, color: "#fff", fontFamily: F.head, fontSize: 11, fontWeight: 800, cursor: offerAmountProblem(counterDraftAmt) ? "not-allowed" : "pointer", opacity: offerAmountProblem(counterDraftAmt) ? 0.5 : 1 }}>Send</button>
-                          <button onClick={() => { setCounterClaimId(null); setCounterDraftAmt(""); }} style={{ padding: "8px 10px", borderRadius: 8, border: "1.5px solid " + C.fawn, background: C.paper, color: C.mink, fontFamily: F.head, fontSize: 11, fontWeight: 700, cursor: "pointer" }}>Cancel</button>
-                          <AmountHint id={"claim-counter-hint-" + c.id} problem={offerAmountProblem(counterDraftAmt)}/>
-                        </>
-                      ) : (
-                        <>
-                          <button onClick={() => acceptCounter(c)} className="cta-primary" style={{ minHeight: 44, padding: "9px 14px", borderRadius: 999, border: "none", background: C.green, color: "#fff", fontFamily: F.head, fontSize: 12, fontWeight: 800, cursor: "pointer", boxShadow: "0 2px 0 " + C.greenDeep, display: "flex", alignItems: "center", gap: 5 }}>
-                            <CheckCircle size={12}/> Accept ${c.price}
-                          </button>
-                          <button onClick={() => { setCounterClaimId(c.id); setCounterDraftAmt(String(c.price || 1)); }} style={{ minHeight: 44, padding: "9px 14px", borderRadius: 999, border: "1.5px solid " + C.green + "55", background: C.greenMist, color: C.greenDeep, fontFamily: F.head, fontSize: 12, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", gap: 5 }}>
-                            <RefreshCw size={12}/> Counter
-                          </button>
-                          <button onClick={() => declineCounter(c)} style={{ minHeight: 44, padding: "9px 14px", borderRadius: 999, border: "1.5px solid " + C.claret + "40", background: C.paper, color: C.claret, fontFamily: F.head, fontSize: 12, fontWeight: 700, cursor: "pointer" }}>
-                            Decline
-                          </button>
-                        </>
-                      )
-                    )}
-                  </div>
-                </div>
+                      {actions && (
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", justifyContent: isMobile ? "stretch" : "flex-end", width: isMobile ? "100%" : undefined, flexShrink: 0 }}>
+                          {actions}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* Inline rating form */}
                 {isRating && (
@@ -6215,11 +6186,13 @@ function ClaimsPage({ claims, setClaims, onBrowse, onBack, onGoToMessages, onOpe
                 scheduled. Only the copy differs; the 2-hour courtesy note has
                 nothing to say when no pickup has been agreed. */}
             <h3 style={{ fontFamily: F.head, fontSize: 20, fontWeight: 900, color: C.ink, marginBottom: 8 }}>
-              {cancelTarget.status === "waitlisted" ? "Leave the waitlist?" : cancelTarget.status === "offer-pending" ? "Waive this item?" : "Cancel this claim?"}
+              {cancelTarget.status === "waitlisted" ? "Leave the waitlist?" : cancelTarget.status === "offer-pending" ? "Withdraw your " + withdrawWord(cancelTarget) + "?" : "Cancel this claim?"}
             </h3>
             <p style={{ fontFamily: F.body, fontSize: 14, fontWeight: 500, color: C.mink, lineHeight: 1.55, marginBottom: 18 }}>
               {cancelTarget.status === "waitlisted"
                 ? <>Your offer on <b style={{ color: C.ink }}>{cancelTarget.t}</b> comes off the waitlist. The seller will be notified.</>
+                : cancelTarget.status === "offer-pending"
+                ? <>Your {withdrawWord(cancelTarget)} on <b style={{ color: C.ink }}>{cancelTarget.t}</b> is withdrawn. The seller will be notified.</>
                 : <>Your claim on <b style={{ color: C.ink }}>{cancelTarget.t}</b> will be released so another neighbour can claim it. The seller will be notified.</>}
             </p>
             <div style={{ padding: 12, borderRadius: 12, background: C.amberMist, border: "1px solid " + C.amber + "30", marginBottom: 18, display: "flex", alignItems: "center", gap: 9 }}>
@@ -6228,14 +6201,14 @@ function ClaimsPage({ claims, setClaims, onBrowse, onBack, onGoToMessages, onOpe
                 {cancelTarget.status === "waitlisted"
                   ? "If the current sale falls through, the seller won't be able to choose you."
                   : cancelTarget.status === "offer-pending"
-                  ? "Your offer is withdrawn and the item goes back on the listing. You can claim it again later if nobody else does."
-                  : "Please cancel at least 2 hours before your scheduled pickup."}
+                  ? "The item goes back on the listing. You can claim it again later if nobody else does."
+                  : "Please let the seller know as early as you can."}
               </p>
             </div>
             <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", ...dialogFoot(28) }}>
-              <button onClick={() => setCancelTarget(null)} style={{ padding: "11px 18px", borderRadius: 12, border: "1.5px solid " + C.fawn, background: C.paper, color: C.mink, fontFamily: F.head, fontSize: 13, fontWeight: 700, cursor: "pointer" }}>Keep claim</button>
+              <button onClick={() => setCancelTarget(null)} style={{ padding: "11px 18px", borderRadius: 12, border: "1.5px solid " + C.fawn, background: C.paper, color: C.mink, fontFamily: F.head, fontSize: 13, fontWeight: 700, cursor: "pointer" }}>{cancelTarget.status === "offer-pending" ? "Keep " + withdrawWord(cancelTarget) : "Keep claim"}</button>
               <button onClick={() => cancelClaim(cancelTarget)} style={{ padding: "11px 18px", borderRadius: 12, border: "none", background: C.claret, color: "#fff", fontFamily: F.head, fontSize: 13, fontWeight: 800, cursor: "pointer" }}>
-                {cancelTarget.status === "waitlisted" ? "Leave waitlist" : cancelTarget.status === "offer-pending" ? "Waive item" : "Cancel claim"}
+                {cancelTarget.status === "waitlisted" ? "Leave waitlist" : cancelTarget.status === "offer-pending" ? "Withdraw " + withdrawWord(cancelTarget) : "Cancel claim"}
               </button>
             </div>
           </div>
@@ -6392,13 +6365,14 @@ function MessagesPage({ user = null, accessToken = null, claims = [], onAcceptCo
   // to follow this: a cancelled claim left the badge reading "Pending", which
   // says the buyer is still waiting on the seller when the claim is gone.
   const [latestClaimByConv, setLatestClaimByConv]   = useState({});
-  const [activeClaimsTick, setActiveClaimsTick]     = useState(0);
-  useSocketEvent("claim:updated", () => setActiveClaimsTick(t => t + 1));
-  useSocketEvent("claim:new",     () => setActiveClaimsTick(t => t + 1));
+  // Refetched whenever any claim changes: this user's action anywhere (the
+  // Claims tab, an item page, this banner), the seller's, a returning tab, or
+  // the poll while an offer is open and the socket is down (lib/claimSync).
+  const claimsVersion = useClaimsVersion({ active: Object.keys(activeClaimByConv).length > 0 });
   useEffect(() => {
     if (!accessToken) return;
     let cancelled = false;
-    apiRequest("/api/claims/mine", { token: accessToken })
+    apiRequest("/api/claims/mine", { token: accessToken, dedupe: true })
       .then(data => {
         if (cancelled) return;
         const list = Array.isArray(data?.claims) ? data.claims : [];
@@ -6418,7 +6392,7 @@ function MessagesPage({ user = null, accessToken = null, claims = [], onAcceptCo
       })
       .catch(() => { if (!cancelled) { setActiveClaimByConv({}); setLatestClaimByConv({}); } });
     return () => { cancelled = true; };
-  }, [accessToken, activeClaimsTick]);
+  }, [accessToken, claimsVersion]);
 
   const [chatBusyClaimId, setChatBusyClaimId] = useState(null);
   // BUG-055.1 — surface every error so silent failures don't look like
@@ -6438,7 +6412,6 @@ function MessagesPage({ user = null, accessToken = null, claims = [], onAcceptCo
         method: "PATCH", token: accessToken,
       });
       chatFlashOk("Accepted at $" + claim.amount + ". Coordinate pickup.");
-      setActiveClaimsTick(t => t + 1);
     } catch (err) { chatFlashErr("accept", err); }
     finally { setChatBusyClaimId(null); }
   }
@@ -6449,7 +6422,6 @@ function MessagesPage({ user = null, accessToken = null, claims = [], onAcceptCo
         method: "PATCH", token: accessToken,
       });
       chatFlashOk("Offer declined. Item is back on the listing.");
-      setActiveClaimsTick(t => t + 1);
     } catch (err) { chatFlashErr("decline", err); }
     finally { setChatBusyClaimId(null); }
   }
@@ -6463,7 +6435,6 @@ function MessagesPage({ user = null, accessToken = null, claims = [], onAcceptCo
         body: JSON.stringify({ amount: amt }),
       });
       chatFlashOk("Countered at $" + amt + ". Waiting for the seller.");
-      setActiveClaimsTick(t => t + 1);
       return true;
     } catch (err) { chatFlashErr("counter", err); return false; }
     finally { setChatBusyClaimId(null); }
@@ -6480,7 +6451,6 @@ function MessagesPage({ user = null, accessToken = null, claims = [], onAcceptCo
         body: JSON.stringify({ reason: "buyer-cancelled" }),
       });
       chatFlashOk(claim.status === "WAITLISTED" ? "You left the waitlist." : "Offer withdrawn.");
-      setActiveClaimsTick(t => t + 1);
     } catch (err) { chatFlashErr("withdraw the offer", err); }
     finally { setChatBusyClaimId(null); }
   }
@@ -6495,7 +6465,6 @@ function MessagesPage({ user = null, accessToken = null, claims = [], onAcceptCo
         method: "POST", token: accessToken,
       });
       setChatPickupDone({ id: claim.id, seller: sellerName || "the seller" });
-      setActiveClaimsTick(t => t + 1);
     } catch (err) { chatFlashErr("confirm pickup", err); }
     finally { setChatBusyClaimId(null); }
   }
@@ -6907,7 +6876,10 @@ function MessagesPage({ user = null, accessToken = null, claims = [], onAcceptCo
   // no pill: "who spoke last" is what the Unread tab and the unread count are
   // for. The old Active / Earlier split is gone with it; All is every live
   // thread, newest first, and the tabs do the narrowing.
-  const pillFor = useCallback((c) => (c ? claimPill(latestClaimByConv[c.id]) : null), [latestClaimByConv]);
+  // On the page's clock, to the minute (?simulate= in development): what
+  // makes a saved pickup "Pickup today".
+  const pillMinute = Math.floor((useDropCycle().effectiveNow || new Date()).getTime() / 60000);
+  const pillFor = useCallback((c) => (c ? claimPill(latestClaimByConv[c.id], new Date(pillMinute * 60000)) : null), [latestClaimByConv, pillMinute]);
 
   // Number of threads with something unread: the same count as the nav badge.
   const unreadThreads = conversations.filter(c => (c.unreadCount || 0) > 0).length;
@@ -7443,9 +7415,10 @@ function MessagesPage({ user = null, accessToken = null, claims = [], onAcceptCo
                     id: pc.id, status: pc.status, amount: pc.amount,
                     listed: pc.item?.price ?? active.item.price ?? 0,
                     expiresAt: pc.expiresAt, myTurn: pc.status === "PROPOSED" && pc.lastAmountBy !== pc.buyerId,
-                    buyerConfirmedReceiptAt: pc.buyerConfirmedReceiptAt, pickupSlot: pc.pickupSlot, createdAt: pc.createdAt,
+                    buyerConfirmedReceiptAt: pc.buyerConfirmedReceiptAt, pickupSlot: pc.pickupSlot, pickupAt: pc.pickupAt ?? null, createdAt: pc.createdAt,
                   }}
                   otherName={activeSellerName}
+                  now={new Date(pillMinute * 60000)}
                   busy={chatBusyClaimId === pc.id}
                   onAccept={() => chatAcceptClaim(pc)}
                   onCounter={(amt) => chatCounterClaim(pc, amt)}
@@ -7774,15 +7747,14 @@ function HistoryPage({ highlightId = null, onClearHighlight = null, onOpenThread
   // ─── Wired history (buyer perspective) ───
   // Fetch the buyer's PICKED_UP claims and project them into the existing
   // `transactions` shape. Falls back to the demo array when unauthed.
-  // historyTick is bumped by socket events so a newly-picked-up claim moves
-  // from Claims → History in real time.
+  // Follows the shared claims version, so a newly-picked-up claim moves from
+  // Claims → History straight away (lib/claimSync).
   const [liveTxs, setLiveTxs] = useState(null);
-  const [historyTick, setHistoryTick] = useState(0);
-  useSocketEvent("claim:updated", () => setHistoryTick((t) => t + 1));
+  const claimsVersion = useClaimsVersion();
   useEffect(() => {
     if (!accessToken) { setLiveTxs(null); return; }
     let cancelled = false;
-    apiRequest("/api/claims/mine", { token: accessToken })
+    apiRequest("/api/claims/mine", { token: accessToken, dedupe: true })
       .then((data) => {
         if (cancelled) return;
         const list = Array.isArray(data?.claims) ? data.claims : [];
@@ -7794,7 +7766,7 @@ function HistoryPage({ highlightId = null, onClearHighlight = null, onOpenThread
       })
       .catch(() => { /* keep demo data */ });
     return () => { cancelled = true; };
-  }, [accessToken, historyTick]);
+  }, [accessToken, claimsVersion]);
 
   // The buyer's own rating, as sellers gave it: the average and how many
   // (GET /api/claims/buyer-rating — only those two numbers; sellers' reviews
@@ -7807,7 +7779,7 @@ function HistoryPage({ highlightId = null, onClearHighlight = null, onOpenThread
       .then((r) => { if (!cancelled && r && typeof r.count === "number") setMyRating(r); })
       .catch(() => { /* the tile shows "—" */ });
     return () => { cancelled = true; };
-  }, [accessToken, historyTick]);
+  }, [accessToken, claimsVersion]);
   const ratingFromSellers = accessToken && myRating && myRating.count > 0 && typeof myRating.rating === "number" ? myRating : null;
 
   const transactions = Array.isArray(liveTxs) ? liveTxs : [
@@ -8700,17 +8672,17 @@ export default function DropYardBuyerDashboard({
   // empty array + loading flag drives the DiscoverSkeleton.
   const [liveItems, setLiveItems] = useState(null);
   const [itemsLoading, setItemsLoading] = useState(!!accessToken);
-  // Bumped on claim:updated / claim:new socket events so the Discover feed
-  // refetches whenever an item changes status (LIVE → CLAIMED → SOLD).
-  // Without this, the buyer keeps seeing SOLD items in their cached state
-  // until they navigate away and back.
-  const [itemsTick, setItemsTick] = useState(0);
-  useSocketEvent("claim:new",     () => setItemsTick(t => t + 1));
-  useSocketEvent("claim:updated", () => setItemsTick(t => t + 1));
+  // Refetched whenever a claim changes (this buyer's action anywhere, a
+  // seller's, a returning tab: lib/claimSync), so an item's status (LIVE →
+  // CLAIMED → SOLD) and its claim badge never wait for a reload.
+  const itemsClaimsVersion = useClaimsVersion();
+  // The skeleton is for the first load only; a background refetch keeps the
+  // grid on screen.
+  const itemsLoadedRef = useRef(false);
   useEffect(() => {
-    if (!accessToken) { setLiveItems(null); setItemsLoading(false); return; }
+    if (!accessToken) { setLiveItems(null); setItemsLoading(false); itemsLoadedRef.current = false; return; }
     let cancelled = false;
-    setItemsLoading(true);
+    if (!itemsLoadedRef.current) setItemsLoading(true);
     // Discover has no pagination — it renders one grid of everything that's
     // claimable — so the feed has to be drained, not sampled. This called
     // GET /api/items with no params, which the backend serves as page 1 of
@@ -8747,9 +8719,9 @@ export default function DropYardBuyerDashboard({
         setLiveItems(list.map(adaptBuyerItem).filter(Boolean));
       })
       .catch(() => { if (!cancelled) setLiveItems([]); })
-      .finally(() => { if (!cancelled) setItemsLoading(false); });
+      .finally(() => { if (!cancelled) { setItemsLoading(false); itemsLoadedRef.current = true; } });
     return () => { cancelled = true; };
-  }, [accessToken, itemsTick]);
+  }, [accessToken, itemsClaimsVersion]);
   const itemsForUI = Array.isArray(liveItems) ? liveItems : allItems;
 
   // Sneak peek — items queued for the upcoming Drop. Same fetch pattern as
@@ -8876,10 +8848,10 @@ export default function DropYardBuyerDashboard({
         if (!cancelled) { setSavedIds(new Set()); setSavedItems([]); }
       });
     return () => { cancelled = true; };
-    // Refetches when itemsTick bumps (claim:new / claim:updated) so SOLD
+    // Refetches with the Discover feed (the shared claims version) so SOLD
     // items the buyer had saved get refreshed with current state too.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [accessToken, itemsTick]);
+  }, [accessToken, itemsClaimsVersion]);
   // Sneak Peek "save for Saturday" — demo-only state now. For a signed-in
   // buyer the peek heart writes to the real watchlist (see `peekSaved` /
   // `peekToggle` below); this Set exists purely so /preview/buyer-dashboard,
@@ -8917,6 +8889,10 @@ export default function DropYardBuyerDashboard({
   // `?simulate=<ISO>` (dev builds only) uses the local calculation on a
   // simulated clock that runs, so the switch can be watched happen.
   const dropSchedule = useDropSchedule();
+  // The page's clock when claims are read (?simulate= in development): what
+  // makes a saved pickup "today" on the Claims tab.
+  const claimsNowRef = useRef(dropSchedule.now);
+  claimsNowRef.current = dropSchedule.now;
   const dropState = dropSchedule.status === "LIVE" ? "live" : "between";
   const [claimItem, setClaimItem] = useState(null); // direct-from-card claim modal target
 
@@ -8936,21 +8912,17 @@ export default function DropYardBuyerDashboard({
   // Active claims drive ClaimsPage; PICKED_UP rows drive HistoryPage (separate
   // fetch below). Adapter maps backend status -> UI status the existing
   // rendering already speaks ("pickup-scheduled", "offer-pending", etc.).
-  // claimsTick is bumped by socket events so the list reflects seller actions
-  // (confirm / reject / picked-up) in real time.
-  const [claimsTick, setClaimsTick] = useState(0);
+  // Follows the shared claims version (lib/claimSync): a counter sent from
+  // the Messages banner, a withdrawal on an item page, the seller accepting,
+  // all refetch this list at once; the poll runs while a claim is open.
   const [completedClaimsTotal, setCompletedClaimsTotal] = useState(null);
   // Nav badges count open claims only — a receipt-confirmed one is done.
   const activeClaimsCount = claims.filter((c) => c.status !== "completed").length;
-  useSocketEvent("claim:updated", () => setClaimsTick((t) => t + 1));
-  // A claim this buyer made in another tab or device: its card badge ("Claim
-  // pending") reads off this list, which otherwise waited for the next
-  // claim:updated or a reload to learn about it.
-  useSocketEvent("claim:new", () => setClaimsTick((t) => t + 1));
+  const claimsVersion = useClaimsVersion({ active: claims.length > 0 });
   useEffect(() => {
     if (!accessToken) return;
     let cancelled = false;
-    apiRequest("/api/claims/mine", { token: accessToken })
+    apiRequest("/api/claims/mine", { token: accessToken, dedupe: true })
       .then((data) => {
         if (cancelled) return;
         const list = Array.isArray(data?.claims) ? data.claims : [];
@@ -8960,18 +8932,18 @@ export default function DropYardBuyerDashboard({
         // out here.
         const active = list
           .filter((c) => c.status === "PROPOSED" || c.status === "ACCEPTED" || c.status === "WAITLISTED")
-          .map(adaptBuyerClaim).filter(Boolean);
+          .map((c) => adaptBuyerClaim(c, claimsNowRef.current)).filter(Boolean);
         setClaims(active);
         setCompletedClaimsTotal(list.filter((c) => c.status === "PICKED_UP").length);
       })
       .catch(() => {
         // On a real-user network blip, prefer an empty list over fake data \u2014
         // the stat counts on ClaimsPage will read 0/0/0 instead of 1/1/1,
-        // which is honest. The next socket event (or remount) retries.
+        // which is honest. The next claims refresh (or remount) retries.
         if (!cancelled) setClaims([]);
       });
     return () => { cancelled = true; };
-  }, [accessToken, claimsTick]);
+  }, [accessToken, claimsVersion]);
 
   // ─── Conversation inbox ───
   // The list, and the message:new / conversation:read / claim listeners that
@@ -9012,28 +8984,12 @@ export default function DropYardBuyerDashboard({
     refreshConvList();
   }, [page, refreshConvList]);
 
-  // 2. On socket reconnect, re-pull everything that went stale while the
-  //    connection was down: the items feed and the claims list via their
-  //    ticks. (The inbox re-pulls itself in NotificationsProvider.)
-  const { connected: socketConnected } = useSocket();
-  const wasConnectedRef = useRef(socketConnected);
-  useEffect(() => {
-    const wasConnected = wasConnectedRef.current;
-    wasConnectedRef.current = socketConnected;
-    if (!socketConnected || wasConnected) return;
-    setItemsTick((t) => t + 1);
-    setClaimsTick((t) => t + 1);
-  }, [socketConnected]);
-
-  // 3. A claim/offer the buyer just made is the one update we never have to
-  //    wait for — we know it happened because our own POST returned 201.
-  //    Refetch the items feed, the Claims tab and the inbox, which is exactly
-  //    what the socket's claim:new would have triggered.
-  const handleClaimCreated = useCallback(() => {
-    setItemsTick((t) => t + 1);
-    setClaimsTick((t) => t + 1);
-    refreshConvList();
-  }, [refreshConvList]);
+  // 2. On socket reconnect, and 3. straight after a claim/offer the buyer
+  //    makes: both are handled by the shared claims version now
+  //    (lib/claimSync). apiRequest signals the POST's success, and the items
+  //    feed, the Claims tab and the inbox (NotificationsProvider) all
+  //    refetch from it, socket or no socket.
+  const handleClaimCreated = useCallback(() => {}, []);
 
   // Count of conversations with at least one unread message. Drives the
   // notification badge on TopBar + MobileBottomNav.
@@ -9060,7 +9016,7 @@ export default function DropYardBuyerDashboard({
     for (const c of claims) if (c.itemId != null && myClaimState(c)) byItem.set(c.itemId, c);
     return byItem;
   }, [claims]);
-  // Accepted claims: the card's "Item claimed" / "Pick up pending" state.
+  // Accepted claims: the card's "Item claimed" / "Pickup pending" state.
   const claimedIds = useMemo(() => {
     const live = new Set();
     for (const [itemId, c] of myClaimByItem) if (myClaimState(c) === "accepted") live.add(itemId);
@@ -9210,20 +9166,18 @@ export default function DropYardBuyerDashboard({
     // BUG-055 — adapt the real backend claim so price/status/buyerConfirmedReceipt
     // map correctly. Falls back to the optimistic shape for demo flows.
     const insertedClaim = realClaim
-      ? { ...(adaptBuyerClaim(realClaim) || {}), date: day, time: time }
+      ? (adaptBuyerClaim(realClaim, claimsNowRef.current) || {})
       : { id: insertId, itemId: item.id, e: item.img, t: item.title, price: item.price, seller: item.seller.name, status: "offer-pending", date: day, time: time, channel: item.layer };
     // Upsert, not prepend. ClaimModal does two things after its POST returns
-    // 201: calls onClaimCreated (which bumps claimsTick and refetches
-    // /api/claims/mine, already containing the new claim) and calls onConfirm,
+    // 201: the shared claims version moves (refetching /api/claims/mine,
+    // already containing the new claim) and onConfirm is called,
     // which lands here. A blind prepend then added a second copy under the
     // same backend id — React's "two children with the same key" — until the
     // next refetch happened to replace the array. The socket's claim:new
     // bumps the same tick, so the race had two ways to fire.
     setClaims(prev => [insertedClaim, ...prev.filter(c => c.id !== insertedClaim.id)]);
-    // BUG-055 — bump the items tick so Discover refetches immediately. Socket
-    // event also fires (claim:new emits to both parties post-redesign), but
-    // this guarantees the refresh even if the socket is briefly disconnected.
-    setItemsTick(t => t + 1);
+    // Discover refetches on its own: the claim's POST already moved the
+    // shared claims version (lib/claimSync).
   };
 
   // Cross-view linking — `highlightId` flashes a row in Claims or History when
@@ -9330,7 +9284,7 @@ export default function DropYardBuyerDashboard({
               )}
               {page === "discover" && !viewingPreview && !showSneakList && <DiscoverPage savedIds={savedIds} onToggleSave={toggleSave} onSelect={setViewingItem} onClaimNow={setClaimItem} state={dropState} reminded={reminded} onRemindMe={handleRemindMe} savedPreview={peekSaved} togglePreview={peekToggle} onSwitchRole={onSwitchRole} onPreviewItem={setViewingPreview} onSeeAllPreviews={() => setShowSneakList(true)} claimedIds={claimedIds} purchasedIds={purchasedIds} offeredIds={offeredIds} claimsByItem={myClaimByItem} onOpenClaimThread={openClaimThread} itemsSource={itemsForUI} itemsLoading={itemsLoading} sneakPeekSource={sneakPeekForUI} currentUserId={user?.id || null} answeredIds={answeredIds}/>}
               {page === "saved"    && <SavedPage savedIds={savedIds} savedItems={accessToken ? savedItems : null} onSelect={setViewingItem} onClaimNow={setClaimItem} onToggleSave={toggleSave} onBrowse={() => setPage("discover")} onBack={() => setPage("discover")} claimedIds={claimedIds} purchasedIds={purchasedIds} offeredIds={offeredIds} claimsByItem={myClaimByItem} onOpenClaimThread={openClaimThread} itemsSource={itemsForUI} state={dropState} currentUserId={user?.id || null} onSwitchRole={onSwitchRole} answeredIds={answeredIds}/>}
-              {page === "claims"   && <ClaimsPage claims={claims} setClaims={setClaims} onBrowse={() => setPage("discover")} onBack={() => setPage("discover")} onGoToMessages={() => setPage("messages")} onOpenThread={(itemTitle) => openMessageThread(itemTitle)} highlightId={highlightId} onClearHighlight={() => setHighlightId(null)} accessToken={accessToken} completedTotal={completedClaimsTotal} onClaimsChanged={() => setClaimsTick((t) => t + 1)}/>}
+              {page === "claims"   && <ClaimsPage claims={claims} setClaims={setClaims} onBrowse={() => setPage("discover")} onBack={() => setPage("discover")} onGoToMessages={() => setPage("messages")} onOpenThread={(itemTitle) => openMessageThread(itemTitle)} highlightId={highlightId} onClearHighlight={() => setHighlightId(null)} accessToken={accessToken} completedTotal={completedClaimsTotal} onClaimsChanged={requestClaimsRefresh}/>}
               {page === "messages" && <MessagesPage user={user} accessToken={accessToken} claims={claims} onAcceptCounter={handleAcceptCounterByItemTitle} onDeclineCounter={handleDeclineCounterByItemTitle} openThread={openThread} onConsumeOpenThread={() => setOpenThread(null)} onBack={() => setPage("discover")} onOpenDiscover={() => setPage("discover")} convList={convList} onConvListChange={setConvList}/>}
               {page === "history"  && <HistoryPage highlightId={highlightId} onClearHighlight={() => setHighlightId(null)} onOpenThread={(itemTitle) => openMessageThread(itemTitle)} accessToken={accessToken} onBack={() => setPage("discover")}/>}
               {page === "settings" && <SettingsPage user={user}/>}

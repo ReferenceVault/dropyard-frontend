@@ -13,7 +13,7 @@ import {
   AlarmClock, ArrowRight, BarChart3, Bell, Box, CalendarDays, Check, CheckCircle2, ChevronRight,
   Eye, FileText, Info, Leaf, MessageSquare, Package, Plus, Pointer, Share2, Tag, Truck, Users, Tags,
 } from "lucide-react";
-import { pickupWhen } from "@/components/messages/claimStatus";
+import { pickupWhen, savedSlotClock, tidyPickupTime } from "@/components/messages/claimStatus";
 import { buildAttention, overviewState, type AttentionRow, type OverviewStateInfo } from "./overviewState";
 import { useSellerOverview, type ListingCard, type ListingStatus, type SellerOverviewData } from "./useSellerOverview";
 import { compactDuration, countdownParts, dropDateTime, dropDay, dropTime, greetingFor, plural, timeAgo } from "./format";
@@ -268,7 +268,23 @@ function StatTiles({ data, after }: { data: SellerOverviewData; after: boolean }
 
 interface RowView { heading: string; detail: string; button: string; onAct: () => void; photo: string | null; icon?: typeof Package; open?: { label: string; onOpen: () => void } }
 
-function rowView(r: AttentionRow, state: OverviewStateInfo["state"], now: number, a: SellerOverviewActions): RowView {
+// A pickup row's names: "Sold to Sarah M." and "Message Sarah" (the buyer's
+// name from the page's items; plain wording when it isn't known).
+function buyerOf(names: Record<string, string>, itemId: string): { sold: string; message: string } {
+  const name = (names[itemId] || "").trim();
+  return name
+    ? { sold: "Sold to " + name, message: "Message " + name.split(/\s+/)[0] }
+    : { sold: "Sold", message: "Message buyer" };
+}
+// When a pickup due today or past is: a saved time ("Pickup today, 6:00 PM",
+// "Pickup was Tue Dec 1, 6:00 PM") or the buyer's suggestion, labelled as one.
+function pickupDue(slot: string, now: number): string {
+  const clock = savedSlotClock(slot);
+  if (clock) return pickupWhen(slot, { now: new Date(now) }).kind === "today" ? "Pickup today, " + clock : "Pickup was " + slot.trim();
+  return "Buyer suggested: " + tidyPickupTime(slot);
+}
+
+function rowView(r: AttentionRow, state: OverviewStateInfo["state"], now: number, a: SellerOverviewActions, names: Record<string, string> = {}): RowView {
   const before = state === "before";
   const openItem = (itemId: string, title: string, filter: string | null = null) => ({ label: `Open ${title} in My items`, onOpen: () => a.goToItems(filter, itemId) });
   switch (r.kind) {
@@ -280,17 +296,15 @@ function rowView(r: AttentionRow, state: OverviewStateInfo["state"], now: number
         ? { heading: r.title, detail: `New ${what} from a buyer`, button: "Review Claim", onAct: () => a.goToItems("action", r.itemId), photo: r.photo, open: openItem(r.itemId, r.title, "action") }
         : { heading: r.fullPrice ? "New claim to review" : "New offer to review", detail: `${r.title} was ${r.fullPrice ? "claimed" : "offered on"} ${timeAgo(r.proposedAt, now)}`, button: "Review Claim", onAct: () => a.goToItems("action", r.itemId), photo: r.photo, open: openItem(r.itemId, r.title, "action") };
     }
+    // Pickups (feedback point 4): never "needs a pickup time". The time is
+    // often agreed in Messages without being saved, so a row without one
+    // just says who it's sold to and where to arrange it.
     case "confirm_pickup":
-      return before
-        ? { heading: r.title, detail: `Pickup due: ${r.pickupSlot}`, button: "Confirm Pickup", onAct: () => a.confirmPickup(r), photo: r.photo, open: openItem(r.itemId, r.title, "pickups") }
-        : { heading: "Confirm pickup details", detail: `${r.title} buyer is ready to collect`, button: "Confirm Pickup", onAct: () => a.confirmPickup(r), photo: r.photo, open: openItem(r.itemId, r.title, "pickups") };
+      return { heading: "Hand over " + r.title, detail: pickupDue(r.pickupSlot, now), button: "Confirm Pickup", onAct: () => a.confirmPickup(r), photo: r.photo, open: openItem(r.itemId, r.title, "pickups") };
     case "arrange_pickup": {
       const act = () => (r.conversationId ? a.openThread(r.conversationId) : a.goToItems("pickups", r.itemId));
-      return before
-        ? { heading: r.title, detail: "Pickup to be scheduled", button: "Arrange Pickup", onAct: act, photo: r.photo, open: openItem(r.itemId, r.title, "pickups") }
-        : state === "during"
-          ? { heading: "Pickup to arrange", detail: `${r.title} is ready for pickup`, button: "Arrange Pickup", onAct: act, photo: r.photo, open: openItem(r.itemId, r.title, "pickups") }
-          : { heading: "Arrange pickup", detail: `${r.title} needs a pickup time`, button: "Arrange Pickup", onAct: act, photo: r.photo, open: openItem(r.itemId, r.title, "pickups") };
+      const who = buyerOf(names, r.itemId);
+      return { heading: "Hand over " + r.title, detail: who.sold + " · arrange pickup in Messages", button: who.message, onAct: act, photo: r.photo, open: openItem(r.itemId, r.title, "pickups") };
     }
     case "back_on_shelf":
       return { heading: "Unsold item can be improved", detail: `${r.title} moved back to the Shelf. Consider updating the listing.`, button: "Improve Listing", onAct: () => a.editItem(r.itemId), photo: r.photo, open: openItem(r.itemId, r.title) };
@@ -307,7 +321,7 @@ function rowView(r: AttentionRow, state: OverviewStateInfo["state"], now: number
   }
 }
 
-function AttentionList({ rows, state, now, actions }: { rows: AttentionRow[]; state: OverviewStateInfo["state"]; now: number; actions: SellerOverviewActions }) {
+function AttentionList({ rows, state, now, actions, buyerNames }: { rows: AttentionRow[]; state: OverviewStateInfo["state"]; now: number; actions: SellerOverviewActions; buyerNames: Record<string, string> }) {
   const [expanded, setExpanded] = useState(false);
   const { narrow, phone } = useContext(SizeCtx);
   const shown = expanded ? rows : rows.slice(0, 3);
@@ -335,7 +349,7 @@ function AttentionList({ rows, state, now, actions }: { rows: AttentionRow[]; st
       ) : (
         <ul style={{ listStyle: "none", marginTop: 10 }}>
           {shown.map((r, i) => {
-            const v = rowView(r, state, now, actions);
+            const v = rowView(r, state, now, actions, buyerNames);
             return (
               <li key={r.key} style={phone
                 ? { display: "grid", gridTemplateColumns: "64px minmax(0, 1fr) 44px", columnGap: 12, rowGap: 10, alignItems: "center", padding: "14px 0", borderTop: i === 0 ? "none" : "1px solid " + SO.line }
@@ -382,6 +396,46 @@ const STATUS_PILL: Record<ListingStatus, { label: string; dot?: boolean; check?:
   shelf:          { label: "On the Shelf", tone: "white" },
 };
 
+// Sold items (feedback point 6): the photo in black and white, a red "SOLD"
+// rubber stamp across it in place of the pill, and the price it sold for with
+// the asking price crossed out. Only completed sales ("sold": item SOLD or
+// claim PICKED_UP) and items sold elsewhere get it; an accepted claim not yet
+// picked up stays "Pickup pending". Colours (WCAG AA): stamp #A8231B on 85%
+// white is at least 5.1:1 even over a black photo; the crossed-out price
+// (SO.muted) is 5.9:1 on white.
+const STAMP_RED = "#A8231B";
+const money = (n: number) => (n === 0 ? "Free" : `$${n}`);
+function soldView(it: ListingCard): { stamp: "sold" | "elsewhere"; price: number; was: number | null; label: string } | null {
+  if (it.status === "sold_elsewhere") {
+    return { stamp: "elsewhere", price: it.price, was: null, label: `${it.title}, sold elsewhere, listed at ${money(it.price)}` };
+  }
+  if (it.status !== "sold") return null;
+  const sold = typeof it.soldPrice === "number" ? it.soldPrice : null;
+  if (sold === null) return { stamp: "sold", price: it.price, was: null, label: `${it.title}, sold, ${money(it.price)}` };
+  const was = sold !== it.price ? it.price : null;
+  return { stamp: "sold", price: sold, was, label: `${it.title}, sold for ${money(sold)}${was !== null ? `, listed at ${money(was)}` : ""}` };
+}
+// The stamp, sized from the photo's width (a container), so it fits a phone's
+// narrow card and a wide desktop one alike.
+function SoldStamp({ kind }: { kind: "sold" | "elsewhere" }) {
+  const elsewhere = kind === "elsewhere";
+  return (
+    <span data-sold-stamp="" aria-hidden="true" style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", pointerEvents: "none" }}>
+      <span style={{
+        transform: "rotate(-10deg)", border: "clamp(2px, 1.3cqw, 4px) solid " + STAMP_RED, borderRadius: 6,
+        background: "rgba(255,255,255,0.85)", color: STAMP_RED, fontFamily: SO_FONT, fontWeight: 900,
+        textTransform: "uppercase", letterSpacing: "0.14em", lineHeight: 1.05, textAlign: "center", whiteSpace: "nowrap",
+        fontSize: elsewhere ? "clamp(11px, 8cqw, 19px)" : "clamp(18px, 16cqw, 38px)",
+        // The letter spacing trails the last letter: a little more on the left keeps it centred.
+        padding: elsewhere ? "0.32em 0.46em 0.32em 0.6em" : "0.1em 0.36em 0.1em 0.5em",
+        boxShadow: "0 1px 0 rgba(255,255,255,0.6) inset",
+      }}>
+        {elsewhere ? <>Sold<br/>elsewhere</> : "Sold"}
+      </span>
+    </span>
+  );
+}
+
 function ListingsCard({ title, items, onSeeAll, onOpen, onListItem }: { title: string; items: ListingCard[]; onSeeAll: () => void; onOpen: (id: string) => void; onListItem: () => void }) {
   const { narrow, phone } = useContext(SizeCtx);
   // Phones: the cards scroll sideways; a fade marks whichever edge has more.
@@ -426,15 +480,17 @@ function ListingsCard({ title, items, onSeeAll, onOpen, onListItem }: { title: s
             : { listStyle: "none", display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: narrow ? 10 : 16, marginTop: 16 }}>
           {items.map((it) => {
             const pill = STATUS_PILL[it.status];
+            const sold = soldView(it);
             return (
               <li key={it.id} style={phone ? { flex: "0 0 46%", minWidth: 150, scrollSnapAlign: "start" } : undefined}>
-                <button type="button" onClick={() => onOpen(it.id)} className="dy-so-card" aria-label={`${it.title}, ${pill.label}, $${it.price}. Open in My items`}
+                <button type="button" onClick={() => onOpen(it.id)} className="dy-so-card" aria-label={`${sold ? sold.label : `${it.title}, ${pill.label}, $${it.price}`}. Open in My items`}
                   style={{ width: "100%", textAlign: "left", padding: narrow ? 6 : 8, borderRadius: 16, border: "1px solid " + SO.line, background: "#fff", cursor: "pointer", display: "block" }}>
-                  <span style={{ position: "relative", display: "block", aspectRatio: "193 / 163", borderRadius: 11, overflow: "hidden", background: SO.peach }}>
+                  <span style={{ position: "relative", display: "block", aspectRatio: "193 / 163", borderRadius: 11, overflow: "hidden", background: sold ? "#EFEDEB" : SO.peach, containerType: sold ? "inline-size" : undefined }}>
                     {it.photo
                       // eslint-disable-next-line @next/next/no-img-element -- S3 photo URLs, as on the item cards
-                      ? <img src={it.photo} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }}/>
-                      : <span style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center" }}><Package size={40} strokeWidth={1.4} style={{ color: SO.orange }}/></span>}
+                      ? <img src={it.photo} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", filter: sold ? "grayscale(1) brightness(0.92) contrast(0.85)" : undefined }}/>
+                      : <span style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center" }}><Package size={40} strokeWidth={1.4} style={{ color: sold ? SO.muted : SO.orange }}/></span>}
+                    {sold ? <SoldStamp kind={sold.stamp}/> : (
                     <span style={{ position: "absolute", top: 8, left: 8, right: 8, display: "flex" }}>
                       {/* A long label ("Queued for Drop") wraps onto a second line in a narrow card, as in the mockup, rather than being cut off. */}
                       <span style={{ display: "inline-flex", alignItems: "center", gap: 6, maxWidth: "100%", padding: narrow ? "4px 9px" : "5px 12px", borderRadius: 13, background: pill.tone === "peach" ? SO.orangeTint : "#fff", color: pill.tone === "peach" ? SO.orangeHover : SO.green, fontFamily: SO_FONT, fontSize: narrow ? 12 : 13, fontWeight: 700, boxShadow: "0 2px 8px rgba(28,25,23,0.12)", lineHeight: 1.25 }}>
@@ -443,12 +499,21 @@ function ListingsCard({ title, items, onSeeAll, onOpen, onListItem }: { title: s
                         <span style={{ color: pill.tone === "white" && !pill.dot && !pill.check ? SO.ink : undefined }}>{pill.label}</span>
                       </span>
                     </span>
+                    )}
                   </span>
                   <span style={{ display: "block", padding: "10px 6px 4px" }}>
                     <span style={narrow
                       ? { display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden", minHeight: "2.5em", lineHeight: 1.25, fontFamily: SO_FONT, fontSize: 15, fontWeight: 700, color: SO.ink }
                       : { display: "block", fontFamily: SO_FONT, fontSize: 16, fontWeight: 700, color: SO.ink, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{it.title}</span>
-                    <span style={{ display: "block", fontFamily: SO_FONT, fontSize: narrow ? 19 : 21, fontWeight: 800, color: SO.price, marginTop: 4 }}>{it.price === 0 ? "Free" : `$${it.price}`}</span>
+                    {sold ? (
+                      // What it sold for, dark; the asking price after it, smaller, grey and crossed out.
+                      <span style={{ display: "flex", alignItems: "baseline", flexWrap: "wrap", columnGap: 8, marginTop: 4, fontFamily: SO_FONT }}>
+                        <span style={{ fontSize: narrow ? 19 : 21, fontWeight: 800, color: SO.ink }}>{money(sold.price)}</span>
+                        {sold.was !== null && <del style={{ fontSize: narrow ? 13 : 14, fontWeight: 600, color: SO.muted }}>{money(sold.was)}</del>}
+                      </span>
+                    ) : (
+                      <span style={{ display: "block", fontFamily: SO_FONT, fontSize: narrow ? 19 : 21, fontWeight: 800, color: SO.price, marginTop: 4 }}>{it.price === 0 ? "Free" : `$${it.price}`}</span>
+                    )}
                   </span>
                 </button>
               </li>
@@ -522,7 +587,7 @@ function SellingSnapshot({ period, first, items, lb, neighbours, after }: { peri
 
 // ── The page ─────────────────────────────────────────────────────────────
 
-export function SellerOverview({ firstName, accessToken, refreshKey, actions }: { firstName: string; accessToken: string | null; refreshKey: number; actions: SellerOverviewActions }) {
+export function SellerOverview({ firstName, accessToken, refreshKey, actions, buyerNames = {} }: { firstName: string; accessToken: string | null; refreshKey: number; actions: SellerOverviewActions; buyerNames?: Record<string, string> }) {
   const [changesAt, setChangesAt] = useState<number | null>(null);
   const { data, failed, now } = useSellerOverview(accessToken, refreshKey, changesAt);
   const nowMs = now.getTime();
@@ -596,7 +661,7 @@ export function SellerOverview({ firstName, accessToken, refreshKey, actions }: 
         {state === "during" ? <DuringDropCard data={data} now={nowMs} info={info}/> : state === "after" ? <AfterDropCard data={data} info={info}/> : <BeforeDropCard data={data} now={nowMs}/>}
         <StatTiles data={data} after={state === "after"}/>
         <div style={{ display: "grid", gridTemplateColumns: size.stack ? "minmax(0, 1fr)" : "minmax(0, 1.08fr) minmax(0, 1fr)", gap: size.phone ? 14 : 18, alignItems: "stretch" }}>
-          <AttentionList rows={rows} state={state} now={nowMs} actions={actions}/>
+          <AttentionList rows={rows} state={state} now={nowMs} actions={actions} buyerNames={buyerNames}/>
           <ListingsCard title={listings.title} items={listings.items} onSeeAll={() => actions.goToItems(listings.filter)} onOpen={(id) => actions.goToItems(null, id)} onListItem={actions.listItem}/>
         </div>
         <SellingSnapshot period={snap.period} first={snap.first} items={snap.items} lb={snap.lb} neighbours={snap.neighbours} after={state === "after"}/>

@@ -40,6 +40,7 @@ import { useSearchParams } from "next/navigation";
 import { useAuth } from "./AuthContext";
 import { useDashboard, type DashboardMode } from "./DashboardContext";
 import { useSocket, useSocketEvent } from "./SocketContext";
+import { useClaimsVersion } from "./useClaimsVersion";
 import { apiRequest } from "@/lib/api";
 import { NotificationToasts } from "@/components/notifications/NotificationToasts";
 
@@ -246,9 +247,17 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
   });
 
   // Claim changes alter the item status embedded in each conversation (the
-  // composer locks once an item is SOLD).
-  useSocketEvent("claim:new", () => scheduleRefresh());
-  useSocketEvent("claim:updated", () => scheduleRefresh());
+  // composer locks once an item is SOLD) and its claim. Follows the shared
+  // claims version (lib/claimSync): this user's own claim actions anywhere,
+  // the other person's (socket), a returning tab. Not on mount: the effect
+  // above loads the list.
+  const claimsVersion = useClaimsVersion();
+  const seenClaimsVersion = useRef(claimsVersion);
+  useEffect(() => {
+    if (seenClaimsVersion.current === claimsVersion) return;
+    seenClaimsVersion.current = claimsVersion;
+    scheduleRefresh();
+  }, [claimsVersion, scheduleRefresh]);
 
   const roleOfConversation = useCallback((c: Pick<RawConversation, "buyerId" | "sellerId"> | null | undefined): Role | null => {
     if (!c || !myUserId) return null;
