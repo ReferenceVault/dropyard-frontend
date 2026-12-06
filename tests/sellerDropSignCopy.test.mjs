@@ -5,23 +5,20 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { signCopy, signState, AFTER_WINDOW_HOURS } from "../components/inventory/sellerDropSignCopy.ts";
+import { signCopy, signState } from "../components/inventory/sellerDropSignCopy.ts";
 
 const T = { openDay: "Saturday", openTime: "8:00 AM", closeDay: "Sunday", closeTime: "7:00 PM" };
 const counts = (o = {}) => ({ shelf: 0, queued: 0, live: 0, draft: 0, pickups: 0, ...o });
 const say = (state, o, opts) => { const c = signCopy(state, counts(o), T, opts); return [c.line, c.sub]; };
 
 test("state: live and closing come from the phase", () => {
-  assert.equal(signState("live", 5), "live");
-  assert.equal(signState("closing", 5), "closing");
+  assert.equal(signState("live", false), "live");
+  assert.equal(signState("closing", false), "closing");
 });
 
-test("state: after the Drop from the close until Tuesday 00:00 (29 hours), then before", () => {
-  assert.equal(signState("between", 0), "after");
-  assert.equal(signState("between", AFTER_WINDOW_HOURS - 0.01), "after");
-  assert.equal(signState("between", AFTER_WINDOW_HOURS), "before");
-  assert.equal(signState("between", 100), "before");
-  assert.equal(signState("between", -1), "before");
+test("state: after inside the after window (lib/dropCycle afterDropDisplay, tested there), else before", () => {
+  assert.equal(signState("between", true), "after");
+  assert.equal(signState("between", false), "before");
 });
 
 test("before: Shelf and queued items", () => {

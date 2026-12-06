@@ -3,8 +3,8 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 
-const EFFECTIVE_DATE = "July 1, 2026";
-const LAST_UPDATED = "July 1, 2026";
+// Dates: lib/legalDates (shared with the other legal pages).
+import { LEGAL_EFFECTIVE_DATE as EFFECTIVE_DATE, LEGAL_LAST_UPDATED as LAST_UPDATED } from "@/lib/legalDates";
 
 const sections = [
   { num: "1",  title: "About these Terms" },
@@ -34,9 +34,6 @@ const sections = [
 const Icon = {
   Doc: (p: any) => (
     <svg viewBox="0 0 24 24" fill="none" {...p}><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8l-6-6z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round"/><path d="M14 2v6h6M8 13h8M8 17h5" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
-  ),
-  Sparkle: (p: any) => (
-    <svg viewBox="0 0 24 24" fill="none" {...p}><path d="M12 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2 2-5z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round"/></svg>
   ),
   Users: (p: any) => (
     <svg viewBox="0 0 24 24" fill="none" {...p}><circle cx="9" cy="8" r="3" stroke="currentColor" strokeWidth="2"/><path d="M3 20c0-3 3-5 6-5s6 2 6 5" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/><circle cx="17" cy="9" r="2" stroke="currentColor" strokeWidth="2"/></svg>
@@ -114,7 +111,7 @@ const sectionMeta: Record<
   { Icon: any; accent: "green" | "amber" | "violet" | "rose" | "sky" }
 > = {
   "1":  { Icon: Icon.Doc,       accent: "green" },
-  "2":  { Icon: Icon.Sparkle,   accent: "amber" },
+  "2":  { Icon: Icon.Book,      accent: "amber" },
   "3":  { Icon: Icon.Users,     accent: "sky" },
   "4":  { Icon: Icon.User,      accent: "violet" },
   "5":  { Icon: Icon.Yard,      accent: "green" },
@@ -333,7 +330,7 @@ export default function TermsOfServicePage() {
                 </a>{" "}
                 and any related services (together, &ldquo;DropYard&rdquo; or
                 &ldquo;the Service&rdquo;). DropYard is operated by{" "}
-                <strong>DropYard Inc.</strong>, a company incorporated in Ontario,
+                <strong>DropYard Marketplace Inc.</strong>, a company incorporated in Ontario,
                 Canada (&ldquo;we,&rdquo; &ldquo;us,&rdquo; or &ldquo;our&rdquo;).
               </p>
               <p className="mt-4">
@@ -396,8 +393,8 @@ export default function TermsOfServicePage() {
                 ]}
               />
               <p className="mt-4">
-                You may close your account at any time by emailing <InfoMailLink />
-                .
+                You may close your account at any time from Settings, or by
+                emailing <InfoMailLink />.
               </p>
             </Section>
 
@@ -653,8 +650,8 @@ export default function TermsOfServicePage() {
             {/* Section 14 */}
             <Section num="14" title="Account suspension and termination">
               <p>
-                You may close your account at any time by emailing <InfoMailLink />
-                .
+                You may close your account at any time from Settings, or by
+                emailing <InfoMailLink />.
               </p>
               <p className="mt-4">
                 We may suspend or terminate your account, with or without notice,
@@ -682,7 +679,7 @@ export default function TermsOfServicePage() {
               <p>
                 The DropYard name, logo, website, app, and underlying software,
                 design, and content (other than Your Content) are owned by{" "}
-                <strong>DropYard Inc.</strong> and protected by intellectual
+                <strong>DropYard Marketplace Inc.</strong> and protected by intellectual
                 property law. You may not copy, modify, distribute, sell, or
                 create derivative works of any of the foregoing without our prior
                 written consent, except as needed to use DropYard for its intended
@@ -697,7 +694,7 @@ export default function TermsOfServicePage() {
                 <strong>&ldquo;as available.&rdquo;</strong>
               </Callout>
               <p className="mt-5">
-                To the maximum extent permitted by applicable law, DropYard Inc.
+                To the maximum extent permitted by applicable law, DropYard Marketplace Inc.
                 disclaims all warranties of any kind, whether express, implied,
                 statutory, or otherwise, including:
               </p>
@@ -729,7 +726,7 @@ export default function TermsOfServicePage() {
               <p>To the maximum extent permitted by applicable law:</p>
               <ol className="mt-5 space-y-3">
                 <StepItem n={1} title="No indirect damages">
-                  DropYard Inc., its officers, employees, founders, contractors,
+                  DropYard Marketplace Inc., its officers, employees, founders, contractors,
                   and affiliates will not be liable for any indirect, incidental,
                   consequential, special, exemplary, or punitive damages,
                   including loss of profits, goodwill, data, or substitute
@@ -761,7 +758,7 @@ export default function TermsOfServicePage() {
             {/* Section 18 */}
             <Section num="18" title="Indemnification">
               <p>
-                You agree to indemnify and hold DropYard Inc. (and its officers,
+                You agree to indemnify and hold DropYard Marketplace Inc. (and its officers,
                 employees, founders, contractors, and affiliates) harmless from
                 any claim, liability, loss, or expense (including reasonable legal
                 fees) arising out of or related to:
@@ -841,7 +838,7 @@ export default function TermsOfServicePage() {
                   >
                     Community Guidelines
                   </Link>
-                  , are the entire agreement between you and DropYard Inc.
+                  , are the entire agreement between you and DropYard Marketplace Inc.
                   regarding your use of DropYard.
                 </GeneralRow>
                 <GeneralRow label="Severability">
@@ -858,7 +855,7 @@ export default function TermsOfServicePage() {
                   a corporate transaction.
                 </GeneralRow>
                 <GeneralRow label="No third-party beneficiaries">
-                  These Terms are between you and DropYard Inc., and do not
+                  These Terms are between you and DropYard Marketplace Inc., and do not
                   create rights for anyone else.
                 </GeneralRow>
                 <GeneralRow label="Notices">
@@ -883,7 +880,7 @@ export default function TermsOfServicePage() {
                     <Icon.Doc className="h-5 w-5" />
                   </div>
                   <div>
-                    <strong className="block text-dy-forest">DropYard Inc.</strong>
+                    <strong className="block text-dy-forest">DropYard Marketplace Inc.</strong>
                     <span className="text-[13px] text-slate-600">Ontario, Canada</span>
                   </div>
                 </div>

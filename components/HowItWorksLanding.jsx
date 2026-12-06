@@ -409,14 +409,22 @@ export default function HowItWorksLanding(props) {
         <InfoSection onListShelf={onSellerCta} />
         <FAQSection />
 
-        <section className="px-6 py-14 text-center" style={{ background: `linear-gradient(165deg,${C.gDark},${C.gHover})` }}>
-          <h2 className="text-[33px] font-semibold tracking-tighter text-white">Ready to join the next Drop?</h2>
-          <p className="mx-auto mt-3 max-w-xl text-[13px] leading-7 text-white/50">Whether you&apos;re buying or selling, it only takes a minute to get started.</p>
+        {/* Closing call to action, in the warm kraft palette of the
+            between-Drops sign (.dy-kraft-band: its board, its browns) rather
+            than another dark green band. Heading #3B2410 on the kraft is
+            8.7:1, the subtext #684822 is 4.66:1 on its darkest stripe. */}
+        <section className="dy-kraft-band px-6 py-14 text-center">
+          <h2 className="text-[33px] font-semibold tracking-tighter text-[#3B2410]">Ready to join the next Drop?</h2>
+          <p className="mx-auto mt-3 max-w-xl text-[13px] font-medium leading-7 text-[#684822]">Whether you&apos;re buying or selling, it only takes a minute to get started.</p>
           <div className="mt-7 flex flex-wrap justify-center gap-3">
-            <button onClick={onBuyerCta} className="inline-flex items-center gap-2 rounded-full bg-dy-mid px-7 py-3.5 text-[13px] font-bold text-white">
+            {/* Dark brown on the kraft (the sign's date chip colours, 12:1). */}
+            <button onClick={onBuyerCta} className="inline-flex items-center gap-2 rounded-full bg-[#3B2410] px-7 py-3.5 text-[13px] font-bold text-[#FFE7C2] shadow-[0_8px_22px_-8px_rgba(59,36,16,0.55)] transition hover:-translate-y-0.5 hover:bg-[#4A2E0F] hover:shadow-[0_12px_28px_-8px_rgba(59,36,16,0.7)]">
               Browse as Buyer <Icon name="arrow" size={16} />
             </button>
-            <button onClick={onSellerCta} className="inline-flex items-center gap-2 rounded-full bg-dy-orange px-7 py-3.5 text-[13px] font-bold text-dy-forest">
+            {/* The page's orange button ("List on The Shelf"): its lift and
+                shadow on hover, but the orange stays (its darker hover orange
+                takes this 13px label to 3.7:1, under AA). */}
+            <button onClick={onSellerCta} className="inline-flex items-center gap-2 rounded-full bg-dy-orange px-7 py-3.5 text-[13px] font-bold text-dy-forest shadow-[0_8px_22px_-8px_rgba(240,138,0,0.55)] transition hover:-translate-y-0.5 hover:shadow-[0_12px_28px_-8px_rgba(120,70,0,0.75)]">
               Become a Seller <Icon name="arrow" size={16} />
             </button>
           </div>

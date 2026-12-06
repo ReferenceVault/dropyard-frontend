@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef, useId } from "react";
+import { Fragment, createContext, useContext, useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef, useId } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 // uploadItemPhoto is named for its first caller but is a generic authed
@@ -20,7 +20,10 @@ import { ChatEmojiTray } from "@/components/ChatEmojiTray";
 import { ModalA11y } from "@/components/ModalA11y";
 import { ModalPortal } from "@/components/ModalPortal";
 import { Z, DIALOG_PANEL, dialogHead, dialogFoot } from "@/lib/layers";
+import { scrollWhenReady } from "@/lib/hashScroll";
 import DeleteAccountSection from "@/components/settings/DeleteAccountSection";
+import NotificationSettings from "@/components/settings/NotificationSettings";
+import AddressSection from "@/components/settings/AddressSection";
 import ProfilePictureSection from "@/components/settings/ProfilePictureSection";
 import { Field as BSF_Field, Input as BSF_Input, PasswordInput as BSF_PasswordInput, ErrorBanner as BSF_ErrorBanner, SaveRow as BSF_SaveRow, SuccessBanner as BSF_SuccessBanner } from "@/components/settings/SettingsFields";
 import { TypeBadge, HistoryThumb, MonthGroup, Dot, StatTile as SharedStatTile, PageHeader, newestFirst } from "@/components/history/HistoryParts";
@@ -36,6 +39,8 @@ import { ReportDialog } from "@/components/messages/ReportDialog";
 import { ComposeDialog } from "@/components/messages/ComposeDialog";
 import { ReviewForm } from "@/components/reviews/ReviewForm";
 import { ItemShareButton } from "@/components/share/ItemShareButton";
+import { MessageSellerButton } from "@/components/messages/MessageSellerButton";
+import { claimThreadsByItem } from "@/lib/claimThreads";
 import { PickupConfirmedDialog } from "@/components/reviews/PickupConfirmedDialog";
 import { useThreadAutoScroll, NewMessagesPill } from "@/components/messages/useThreadAutoScroll";
 import { ThreadEmptyState, matchesOpenTarget, conversationFromUrl } from "@/components/messages/ThreadEmptyState";
@@ -77,7 +82,7 @@ function useDropOpenCountdownString() {
 import {
   Search, Heart, Clock, MapPin, Package, ChevronLeft, ChevronRight, ChevronDown, SlidersHorizontal,
   LayoutGrid, ArrowUpDown,
-  Check, X, User, ShoppingBag, MessageSquare, Sparkles, Calendar,
+  Check, X, User, ShoppingBag, MessageSquare, Lightbulb, Calendar,
   Star, Shield, Send, ArrowRight, ArrowLeft, Home, Tag, Bell, MessageCircle,
   CalendarDays, Compass, Archive, RefreshCw, Eye, Info, TrendingDown,
   DollarSign, AlertCircle, CheckCircle, Award, Leaf,
@@ -2894,9 +2899,31 @@ function myClaimLabels(kind, claim, sellerName, listedPrice) {
 }
 
 /* ============================================================
+   CLAIM THREADS
+   An item the buyer has a claim in play on, with a Messages thread
+   (lib/claimThreads.ts): its card shows an envelope instead of the heart,
+   and its page drops Save and Ask, because buyer and seller talk in
+   Messages now. Provided by the dashboard root from /api/claims/mine (on the
+   shared claims version, so it switches at once) and the inbox's unread
+   counts. Null outside the dashboard (previews): cards keep the heart.
+   ============================================================ */
+const ClaimThreadsContext = createContext(null);
+/** { conversationId, unread } for this item, or null. */
+function useClaimThread(itemId) {
+  const ctx = useContext(ClaimThreadsContext);
+  if (!ctx || itemId == null) return null;
+  return ctx.threadFor(itemId);
+}
+function useOpenClaimThread() {
+  return useContext(ClaimThreadsContext)?.open ?? null;
+}
+
+/* ============================================================
    ITEM CARD  — works for drop / shelf
    ============================================================ */
 function ItemCard({ item, saved, onToggleSave, onOpen, onClaimNow, index, liveMode, fromPeek, claimedByMe = false, purchasedByMe = false, offerPending = false, isOwn = false, onSwitchRole = null, answerReady = false, myClaim = null, onOpenClaimThread = null }) {
+  const claimThread = useClaimThread(item.id);
+  const openClaimThreadById = useOpenClaimThread();
   const { isMobile } = useViewport();
   const [hovered, setHovered] = useState(false);
   // This viewer's own open claim on the item (myClaimState above), when the
@@ -3018,8 +3045,13 @@ function ItemCard({ item, saved, onToggleSave, onOpen, onClaimNow, index, liveMo
           {/* No heart on your own listing (isOwn, from isOwnListing): nobody
               saves their own item, and the backend refuses it. Old self-saves
               were removed and never come back in Saved, so there's nothing to
-              unsave. The "Your listing" badge and Manage button stay. */}
-          {!isOwn && (
+              unsave. The "Your listing" badge and Manage button stay.
+              A claim in play with a thread: the envelope to it instead (the
+              saved record, if any, stays: the item stays in Saved). */}
+          {!isOwn && claimThread && (
+            <MessageSellerButton conversationId={claimThread.conversationId} unread={claimThread.unread} onOpen={openClaimThreadById || undefined} look="card" className="h-11 w-11"/>
+          )}
+          {!isOwn && !claimThread && (
             <button
               onClick={e => { e.stopPropagation(); onToggleSave(item.id); }}
               aria-label={saved ? "Remove from saved" : "Save this listing"}
@@ -4811,6 +4843,10 @@ function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller,
   const [toast, setToast] = useState(null);
   const saved = savedIds && savedIds.has(item.id);
   const toggleSave = () => onToggleSave && onToggleSave(item.id);
+  // A claim in play with a thread: Save and Ask give way to Messages (the
+  // panel's "View in Messages"); the Q&A stays, read-only for this buyer.
+  const claimThread = useClaimThread(item.id);
+  const openClaimThreadById = useOpenClaimThread();
 
   // Public Q&A. Fetched per-item rather than ridden along on the feed payload,
   // so the Discover grid doesn't pay for a questions join on every card.
@@ -5290,8 +5326,21 @@ function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller,
             {/* Ask a question: an invitation, not a second "buy" button. A
                 pale green card (the page's claim button is solid green, so this
                 stays clearly secondary to it) holding a prompt, the Q&A rules
-                and a solid green button. Not shown on your own listing. */}
-            {!isMyOwnItem && (
+                and a solid green button. Not shown on your own listing, nor
+                while this buyer has a claim in play: they ask the seller in
+                Messages then (the backend refuses a new question too). */}
+            {!isMyOwnItem && claimThread && (
+              <p data-qa-claim-note="" style={{ marginTop: 6, display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6, fontFamily: D.font, fontSize: 13, fontWeight: 500, color: C.mink, lineHeight: 1.5 }}>
+                <MessageCircle size={15} aria-hidden="true" style={{ color: C.greenDeep, flexShrink: 0 }}/>
+                <span>You have a claim on this item. Ask the seller anything in{" "}
+                <a
+                  href={"/buyer?mode=buyer&tab=messages&conversation=" + encodeURIComponent(claimThread.conversationId)}
+                  onClick={e => { if (!openClaimThreadById || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); openClaimThreadById(claimThread.conversationId); }}
+                  style={{ display: "inline-block", padding: "12px 0", margin: "-12px 0", color: C.greenDeep, fontWeight: 700, textDecoration: "underline", textUnderlineOffset: 3 }}
+                >Messages</a>.</span>
+              </p>
+            )}
+            {!isMyOwnItem && !claimThread && (
               <div style={{ marginTop: 6, padding: isMobile ? "16px 16px 18px" : "18px 20px", borderRadius: 14, background: QA_PROMPT_BG, border: "1px solid " + C.green + "33", display: "flex", flexDirection: isMobile ? "column" : "row", alignItems: isMobile ? "stretch" : "center", gap: isMobile ? 14 : 20 }}>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <p style={{ fontFamily: D.font, fontSize: 15, fontWeight: 700, color: C.ink, letterSpacing: "-0.01em" }}>Have a question about this item?</p>
@@ -5442,7 +5491,9 @@ function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller,
                 )}
                 </>)}
 
-                {/* Secondary row: Save + Ask */}
+                {/* Secondary row: Save + Ask. Not while a claim is in play:
+                    buyer and seller talk in Messages then. */}
+                {!claimThread && (
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
                   <button onClick={toggleSave} style={{ padding: "11px 0", borderRadius: 12, border: "1px solid " + (saved ? C.claret : C.fawn), background: saved ? C.claretMist : C.paper, color: saved ? C.claret : C.mink, fontFamily: D.font, fontSize: 13, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}>
                     <Heart size={14} fill={saved ? C.claret : "none"}/> {saved ? "Saved" : "Save"}
@@ -5451,6 +5502,7 @@ function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller,
                     <MessageCircle size={14}/> Ask
                   </button>
                 </div>
+                )}
               </>
             )}
           </div>
@@ -7228,7 +7280,7 @@ function MessagesPage({ user = null, accessToken = null, claims = [], onAcceptCo
         <div key={i} style={{ display: "flex", justifyContent: "flex-start", marginBottom: 10 }}>
           <div style={{ maxWidth: "72%" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 5, marginBottom: 4, marginLeft: 2 }}>
-              <Sparkles size={10} style={{ color: C.ai }}/>
+              <Lightbulb size={10} style={{ color: C.ai }}/>
               <span style={{ fontFamily: F.head, fontSize: 10, fontWeight: 800, color: C.ai, letterSpacing: "0.05em" }}>AI AGENT</span>
             </div>
             <div style={{ padding: "10px 14px", borderRadius: 16, borderBottomLeftRadius: 4, background: C.aiMist, color: C.ink, border: "1px solid " + C.ai + "25", fontFamily: F.body, fontSize: 14, fontWeight: 500, lineHeight: 1.5, overflowWrap: "anywhere" }}>{m.text}</div>
@@ -8010,7 +8062,7 @@ function SellWithAICta({ onSwitchRole }) {
     { icon: "📸",  text: "Create listings from photos" },
     { icon: "💬",  text: "Answer buyer questions instantly" },
     { icon: "🤝",  text: "Negotiate offers automatically" },
-    { icon: "✨",  text: "5 free listings every month" },
+    { icon: "🏷️",  text: "5 free listings every month" },
   ];
   const [msgIdx, setMsgIdx] = useState(0);
   useEffect(() => {
@@ -8042,7 +8094,7 @@ function SellWithAICta({ onSwitchRole }) {
             flexShrink: 0, boxShadow: "0 3px 10px " + C.ai + "35",
             animation: "sellAiPulse 2.5s ease-in-out infinite",
           }}>
-            <Sparkles size={20} style={{ color: "#fff" }}/>
+            <Clock size={20} style={{ color: "#fff" }}/>
           </div>
           <div style={{ flex: 1, minWidth: 0 }}>
             <p style={{ fontFamily: F.head, fontSize: 16, fontWeight: 900, color: C.ink, letterSpacing: "-0.015em", marginBottom: 2 }}>Got stuff to sell?</p>
@@ -8094,7 +8146,7 @@ function SellWithAICta({ onSwitchRole }) {
               boxShadow: "none",
             }}
           >
-            <Sparkles size={15}/> Sell with AI <ArrowRight size={15}/>
+            <Clock size={15}/> Sell with AI <ArrowRight size={15}/>
           </button>
           <span style={{
             fontFamily: F.head, fontSize: 9, fontWeight: 800,
@@ -8591,6 +8643,12 @@ function BuyerProfileContent({ user, onSuccess }) {
           label={hasPassword ? "Update password" : "Set password"}
         />
       </form>
+
+      {/* Address: the buyer's area (postal code, neighbourhood), or for an
+          account that also sells, the pickup address too. Full width. */}
+      <div style={{ gridColumn: "1 / -1" }}>
+        <AddressSection user={user} seller={!!user?.sellerOnboardingDone} heading onSuccess={onSuccess} frameStyle={{ background: C.paper, border: "1px solid " + C.fawn, borderRadius: 16, padding: 24 }}/>
+      </div>
     </div>
   );
 }
@@ -8603,6 +8661,10 @@ function SettingsPage({ user }) {
       <BSF_SuccessBanner message={toast} onClose={() => setToast(null)}/>
       <BuyerSettingsHeader/>
       <BuyerProfileContent user={user} onSuccess={setToast}/>
+      {/* Notifications: Email / Text / Push per event (shared with the seller side).
+          ?section=notifications (alert emails' footer) scrolls here; the
+          margin clears the sticky header. */}
+      <div id="notifications" style={{ marginTop: 20, scrollMarginTop: 88 }}><NotificationSettings side="buyer" onSuccess={setToast}/></div>
       <div style={{ marginTop: 20 }}><DeleteAccountSection/></div>
     </div>
   );
@@ -8655,6 +8717,23 @@ export default function DropYardBuyerDashboard({
     // entries that the Back button has to chew through one at a time.
     window.history.replaceState(null, "", url.pathname + url.search);
   }, [page]);
+  // ?tab=settings&section=notifications, the footer link of every alert
+  // email: bring the Notifications panel into view once it renders
+  // (lib/hashScroll scrollWhenReady), then drop `section` from the URL so a
+  // refresh or a later tab change doesn't scroll again. Read once at mount.
+  const [openSection] = useState(() =>
+    typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("section") : null);
+  useEffect(() => {
+    if (!openSection) return;
+    const url = new URL(window.location.href);
+    url.searchParams.delete("section");
+    window.history.replaceState(null, "", url.pathname + url.search);
+  }, [openSection]);
+  useEffect(() => {
+    if (openSection === "notifications" && page === "settings") return scrollWhenReady("#notifications");
+    // Only on arrival: leaving Settings and coming back starts at the top.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openSection]);
 
   // BUG-057 — Sign-out confirmation. All "Sign out" entry points (UserMenu,
   // ItemDetail, MobileBottomNav etc.) go through onSignoutRequest which opens
@@ -8907,6 +8986,8 @@ export default function DropYardBuyerDashboard({
     { id:"bc3", itemId: 9,  e:"\u2615",     t:"Cuisinart Coffee Maker",     price:15,  seller:"Sarah L.", status:"offer-pending",    date:null,         time:null,      channel:"drop", counterAmount:20,  paymentMethod:"either"    },
   ];
   const [claims, setClaims] = useState(accessToken ? [] : DEMO_CLAIMS);
+  // itemId → the thread of my claim in play on it (lib/claimThreads.ts).
+  const [claimThreads, setClaimThreads] = useState(() => new Map());
 
   // \u2500\u2500\u2500 Buyer's claims from /api/claims/mine \u2500\u2500\u2500
   // Active claims drive ClaimsPage; PICKED_UP rows drive HistoryPage (separate
@@ -8934,6 +9015,9 @@ export default function DropYardBuyerDashboard({
           .filter((c) => c.status === "PROPOSED" || c.status === "ACCEPTED" || c.status === "WAITLISTED")
           .map((c) => adaptBuyerClaim(c, claimsNowRef.current)).filter(Boolean);
         setClaims(active);
+        // Every status, not just the active ones: a picked-up item keeps
+        // its envelope (lib/claimThreads.ts).
+        setClaimThreads(claimThreadsByItem(list));
         setCompletedClaimsTotal(list.filter((c) => c.status === "PICKED_UP").length);
       })
       .catch(() => {
@@ -9206,6 +9290,25 @@ export default function DropYardBuyerDashboard({
     setOpenThread(conversationId ? { conversationId } : { itemId: claim.itemId, title: claim.t });
     setPage("messages");
   };
+  // The cards' envelope and the item page's Messages link (ClaimThreadsContext):
+  // which items have a claim thread, its unread state from the inbox already
+  // loaded, and opening it in-app.
+  const openThreadById = useCallback((conversationId) => {
+    if (!conversationId) return;
+    setViewingItem(null); setViewingSellerName(null); setSellerBackItem(null);
+    setOpenThread({ conversationId });
+    setPage("messages");
+  }, []);
+  const claimThreadsValue = useMemo(() => {
+    const unreadById = new Map(convList.map((c) => [c.id, (c.unreadCount || 0) > 0]));
+    return {
+      threadFor: (itemId) => {
+        const t = claimThreads.get(itemId);
+        return t ? { conversationId: t.conversationId, unread: unreadById.get(t.conversationId) === true } : null;
+      },
+      open: openThreadById,
+    };
+  }, [claimThreads, convList, openThreadById]);
   const openMessageThread = (itemTitle, alsoHighlightClaimId = null) => {
     setOpenThread({ title: itemTitle });
     if (alsoHighlightClaimId) setHighlightId(alsoHighlightClaimId);
@@ -9246,7 +9349,7 @@ export default function DropYardBuyerDashboard({
   }, [registerNavHandler, openItemById]);
 
   return (
-    <>
+    <ClaimThreadsContext.Provider value={claimThreadsValue}>
       <GlobalStyle/>
       <div style={{ minHeight: "100vh", background: C.page, color: C.ink, position: "relative" }}>
         <HillsBackdrop/>
@@ -9343,6 +9446,6 @@ export default function DropYardBuyerDashboard({
         </div>
         </ModalPortal>
       )}
-    </>
+    </ClaimThreadsContext.Provider>
   );
 }

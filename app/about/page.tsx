@@ -2,19 +2,16 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
+// Lucide (the site's icon set) for the icons that read as "AI" before: the
+// four-point sparkle and the hand-drawn recycle squiggle.
+import { CircleCheck, Recycle, Route } from "lucide-react";
 
 const Icon = {
-  Recycle: (p: any) => (
-    <svg viewBox="0 0 24 24" fill="none" {...p}><path d="M7 19l-3-5 5-3M17 5l3 5-5 3M15 19l5-2-2-5M9 5L4 7l2 5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
-  ),
   Pin: (p: any) => (
     <svg viewBox="0 0 24 24" fill="none" {...p}><path d="M12 22s-7-7-7-12a7 7 0 0114 0c0 5-7 12-7 12z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round"/><circle cx="12" cy="10" r="2.5" stroke="currentColor" strokeWidth="2"/></svg>
   ),
   Shield: (p: any) => (
     <svg viewBox="0 0 24 24" fill="none" {...p}><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6l8-3z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round"/><path d="M9 12l2 2 4-4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
-  ),
-  Spark: (p: any) => (
-    <svg viewBox="0 0 24 24" fill="none" {...p}><path d="M12 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2 2-5z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round"/></svg>
   ),
   Mail: (p: any) => (
     <svg viewBox="0 0 24 24" fill="none" {...p}><rect x="3" y="5" width="18" height="14" rx="2" stroke="currentColor" strokeWidth="2"/><path d="M3 7l9 6 9-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
@@ -171,7 +168,7 @@ export default function AboutPage() {
                 source="The old way"
               />
               <PullQuote
-                tone="rose"
+                tone="kraft"
                 quote="Messages came in from across the city."
                 source="The old way"
               />
@@ -204,9 +201,9 @@ export default function AboutPage() {
             <BeliefCard
               n="01"
               accent="green"
-              icon={<Icon.Recycle className="h-6 w-6" />}
+              icon={<Recycle className="h-6 w-6" strokeWidth={2} aria-hidden />}
               title="Reuse should be the default."
-              desc="Every item that finds a second home in our neighbourhood is one less thing in a landfill, one less new thing manufactured, and a small amount of money back in a neighbour's pocket. We track the CO₂ our community saves, and we mean it."
+              desc="Every item that finds a second home in our neighbourhood is one less thing in a landfill, one less new thing manufactured, and a small amount of money back in a neighbour's pocket. Your History shows an estimate of the CO₂ you've helped avoid."
             />
             <BeliefCard
               n="02"
@@ -217,15 +214,15 @@ export default function AboutPage() {
             />
             <BeliefCard
               n="03"
-              accent="violet"
+              accent="kraft"
               icon={<Icon.Shield className="h-6 w-6" />}
               title="Trust is the product."
               desc="We don't process payments, we don't take a cut, and we don't insert ourselves between you and your neighbour. We make it easier for the two of you to meet, agree, and trade. The trust that builds between neighbours is what makes the next exchange possible."
             />
             <BeliefCard
               n="04"
-              accent="sky"
-              icon={<Icon.Spark className="h-6 w-6" />}
+              accent="green"
+              icon={<CircleCheck className="h-6 w-6" strokeWidth={2} aria-hidden />}
               title="Simple beats clever."
               desc="DropYard runs the way a real yard sale runs — list, claim, pick up. We'll add tools that make it faster, but we'll always keep the basics free, friendly, and easy."
             />
@@ -260,8 +257,9 @@ export default function AboutPage() {
                 </h2>
                 <p className="mt-5 text-[15px] leading-relaxed text-emerald-100/95 sm:text-[17px]">
                   It&apos;s the one we know well enough to build for. Every
-                  design choice — from porch-pickup defaults to the weekend Drop
-                  schedule — comes from how we and our neighbours actually shop,
+                  design choice — from sharing the pickup spot (your address or a
+                  spot nearby) only in the chat, once you accept a buyer, to the
+                  weekend Drop schedule — comes from how we and our neighbours actually shop,
                   sell, and spend our Saturdays.
                 </p>
                 <p className="mt-4 text-[15px] leading-relaxed text-emerald-100/95 sm:text-[17px]">
@@ -293,7 +291,7 @@ export default function AboutPage() {
       <section className="px-4 py-10 sm:px-6 sm:py-12 lg:px-8">
         <div className="mx-auto max-w-5xl">
           <div className="text-center">
-            <Eyebrow accent="violet" icon={<Icon.Heart className="h-4 w-4" />}>
+            <Eyebrow accent="kraft" icon={<Icon.Heart className="h-4 w-4" />}>
               The founders
             </Eyebrow>
             <h2 className="mt-5 text-[29px] font-semibold tracking-tight text-dy-forest sm:text-[35px]">
@@ -336,7 +334,7 @@ export default function AboutPage() {
 
         <div className="relative mx-auto max-w-5xl">
           <div className="text-center">
-            <Eyebrow accent="amber" icon={<Icon.Spark className="h-4 w-4" />}>
+            <Eyebrow accent="amber" icon={<Route className="h-4 w-4" strokeWidth={2} aria-hidden />}>
               What&apos;s next
             </Eyebrow>
             <h2 className="mt-5 text-[29px] font-semibold tracking-tight text-dy-forest sm:text-[35px]">
@@ -363,10 +361,10 @@ export default function AboutPage() {
             />
             <RoadmapItem
               n="03"
-              accent="violet"
+              accent="kraft"
               icon={<Icon.Heart className="h-5 w-5" />}
               title="Stronger community signals"
-              desc="Sold-item history, neighbour reviews, and small ways to celebrate the sellers who keep great things flowing through the community."
+              desc="Building on the ratings neighbours already leave after each pickup: public sold-item history, and small ways to celebrate the sellers who keep great things flowing through the community."
               tag="In design"
             />
           </div>
@@ -415,7 +413,7 @@ export default function AboutPage() {
               <div className="mt-8 mx-auto h-px w-16 bg-white/20" />
 
               <p className="mt-6 text-[11px] uppercase tracking-[0.18em] text-emerald-200/80">
-                DropYard Inc.
+                DropYard Marketplace Inc.
               </p>
               <p className="mt-1 text-[13px] text-emerald-100/90">
                 Barrhaven, Ottawa · Ontario, Canada
@@ -433,12 +431,13 @@ export default function AboutPage() {
 /* Sub-components                                     */
 /* -------------------------------------------------- */
 
+// The site's palette only: green, amber and the kraft browns of the For
+// Buyers / For Sellers refresh (.dy-kraft-band). Kraft text #684822 is 7.4:1 on
+// its tile and 8.3:1 on white.
 const accentClasses: Record<string, { bg: string; text: string; ring: string; dot: string; border: string }> = {
   green:  { bg: "bg-emerald-50",  text: "text-emerald-700",  ring: "ring-emerald-200",  dot: "bg-emerald-500", border: "border-emerald-200" },
   amber:  { bg: "bg-amber-50",    text: "text-amber-700",    ring: "ring-amber-200",    dot: "bg-amber-500",   border: "border-amber-200" },
-  violet: { bg: "bg-violet-50",   text: "text-violet-700",   ring: "ring-violet-200",   dot: "bg-violet-500",  border: "border-violet-200" },
-  rose:   { bg: "bg-rose-50",     text: "text-rose-700",     ring: "ring-rose-200",     dot: "bg-rose-500",    border: "border-rose-200" },
-  sky:    { bg: "bg-sky-50",      text: "text-sky-700",      ring: "ring-sky-200",      dot: "bg-sky-500",     border: "border-sky-200" },
+  kraft:  { bg: "bg-[#FBF1DF]",   text: "text-[#684822]",    ring: "ring-[#E8CFA2]",    dot: "bg-[#8A5A1E]",   border: "border-[#E8CFA2]" },
 };
 
 function Eyebrow({
@@ -447,7 +446,7 @@ function Eyebrow({
   inverted = false,
   children,
 }: {
-  accent: "green" | "amber" | "violet";
+  accent: "green" | "amber" | "kraft";
   icon: React.ReactNode;
   inverted?: boolean;
   children: React.ReactNode;
@@ -474,7 +473,7 @@ function PullQuote({
   quote,
   source,
 }: {
-  tone: "green" | "amber" | "rose";
+  tone: "green" | "amber" | "kraft";
   quote: string;
   source: string;
 }) {
@@ -498,7 +497,7 @@ function BeliefCard({
   desc,
 }: {
   n: string;
-  accent: "green" | "amber" | "violet" | "sky";
+  accent: "green" | "amber" | "kraft";
   icon: React.ReactNode;
   title: string;
   desc: string;
@@ -575,7 +574,7 @@ function RoadmapItem({
   tag,
 }: {
   n: string;
-  accent: "green" | "amber" | "violet";
+  accent: "green" | "amber" | "kraft";
   icon: React.ReactNode;
   title: string;
   desc: string;

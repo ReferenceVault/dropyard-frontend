@@ -9,6 +9,7 @@ import EarlyAccessSection from "@/components/EarlyAccessSection";
 import { SELL_HREF } from "@/components/GlobalHeader";
 import { DropCycleProvider } from "@/context/DropCycleContext";
 import { setHomepageDropLive } from "@/lib/homepageDropLive";
+import { HomeClaimThreads } from "./homeClaimThreads";
 import { LIVE_NEIGHBOURHOOD } from "@/lib/homeNeighbourhoods";
 import { ItemCard, ItemCardSkeleton, ItemsEmptyState } from "./ItemCard";
 import { NeighbourhoodsSection } from "./NeighbourhoodsSection";
@@ -119,7 +120,8 @@ export function TrustStrip() {
 /**
  * "Worth a closer look." While the Drop is open, everything here can be
  * claimed, so it wears the Shelf section's live look: the red "LIVE DROP ·
- * NOW OPEN" pill (LivePill) for the eyebrow and red "LIVE DROP" ribbons.
+ * NOW OPEN" pill (LivePill) for the eyebrow. The cards say it no more (the
+ * client's call): Drop items have no ribbon, Shelf items keep "Available".
  * `live` is the same schedule reading as the live Drop section and the Shelf
  * (ScheduledSections), so all three switch together without a reload. Silent
  * when it switches: the live Drop card and the Shelf already say so, and a
@@ -165,10 +167,10 @@ const FeaturedSection = memo(function FeaturedSection({ items, state, savedIds, 
                 ? [0, 1, 2, 3].map((i) => <li key={i} className="min-w-0"><ItemCardSkeleton /></li>)
                 : items.slice(0, FEATURED_MAX).map((item, i) => (
                     <li key={item.id} className={`min-w-0 ${i >= MOBILE_FEATURED ? "max-lg:hidden" : ""}`}>
-                      {/* Live: Drop items "Live Drop", Shelf items "Available"
-                          (the Shelf's own ribbon): both claimable, but only
-                          one is in the Drop. */}
-                      <ItemCard tight item={item} ribbon={isLive ? (item.placement === "SHELF" ? "Available" : "Live Drop") : "New"} saved={savedIds.has(item.id)} onToggleSaved={onToggleSaved} />
+                      {/* Live: Shelf items "Available" (the Shelf's own
+                          ribbon), Drop items none; the pill above says the
+                          Drop is open. Between Drops: "New". */}
+                      <ItemCard tight item={item} ribbon={isLive ? (item.placement === "SHELF" ? "Available" : undefined) : "New"} saved={savedIds.has(item.id)} onToggleSaved={onToggleSaved} />
                     </li>
                   ))}
             </ul>
@@ -347,7 +349,7 @@ export function HomeContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const revealRef = useSectionReveal<HTMLDivElement>();
-  const { state, featured, liveFeatured, shelf, feedPhase, reload, neighbourCount, savedIds, toggleSaved } = useHomeData();
+  const { state, featured, liveFeatured, shelf, feedPhase, reload, neighbourCount, savedIds, toggleSaved, claimThreads } = useHomeData();
 
   useEffect(() => {
     const p = searchParams?.get("page");
@@ -360,6 +362,8 @@ export function HomeContent() {
     <div ref={revealRef} className="bg-white font-dy">
       <Hero />
       <TrustStrip />
+      {/* Cards on items I have a claim in play on: the envelope to its thread. */}
+      <HomeClaimThreads.Provider value={claimThreads}>
       <DropCycleProvider>
         <ScheduledSections
           live={{ state, feedPhase }}
@@ -374,6 +378,7 @@ export function HomeContent() {
           onToggleSaved={toggleSaved}
         />
       </DropCycleProvider>
+      </HomeClaimThreads.Provider>
       <HowItWorks />
       <NeighbourhoodsSection initialRequest={searchParams?.get("hood") ?? null} neighbourCount={neighbourCount} />
       <EarlyAccessSection />

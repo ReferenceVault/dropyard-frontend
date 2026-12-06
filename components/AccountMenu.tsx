@@ -22,6 +22,7 @@ import type { AuthUser } from "@/context/AuthContext";
 import { UserAvatar } from "@/components/UserAvatar";
 import { Z } from "@/lib/layers";
 import { unreadHref, type UnreadSummary } from "@/components/useUnreadSummary";
+import { settingsHref } from "@/lib/ctaLinks";
 
 interface Item {
   label: string;
@@ -55,15 +56,10 @@ export function accountMenuItems(user: AuthUser, signout: () => void, unread: Un
   items.push(role === "BUYER"
     ? { label: "Start selling", icon: Tag, href: "/buyer?mode=seller" }
     : { label: "Seller dashboard", icon: Store, href: "/buyer?mode=seller" });
-  // Buyer-only accounts: the buyer Settings page (profile picture, name,
-  // email, password, delete account). Everyone who sells: the seller Settings,
-  // which opens on the same Account section and also holds the selling
-  // preferences (notifications, payments, pickup), so all of it is in one place.
-  items.push({
-    label: "Account settings",
-    icon: Settings,
-    href: role === "BUYER" ? "/buyer?mode=buyer&tab=settings" : "/buyer?mode=seller&tab=settings",
-  });
+  // Buyer Settings for buyer-only accounts, seller Settings (the same Account
+  // section plus the selling preferences) for everyone who sells
+  // (lib/ctaLinks settingsHref, shared with the footer).
+  items.push({ label: "Account settings", icon: Settings, href: settingsHref(user) });
   items.push({ label: "Help & How It Works", icon: CircleHelp, href: "/how-it-works" });
   if (role === "ADMIN") items.push({ label: "Admin", icon: ShieldCheck, href: "/admin" });
   items.push({ label: "Sign out", icon: LogOut, onSelect: signout });

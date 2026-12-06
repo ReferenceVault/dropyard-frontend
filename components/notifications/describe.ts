@@ -66,11 +66,18 @@ export function describeNotification(n: AppNotification): Described {
     // The waitlist (another buyer's claim was accepted) and what follows it.
     case "CLAIM_WAITLISTED":
       return { text: `${who} accepted another buyer for ${what}. You're on the waitlist if that sale falls through`, target: thread, tone: "info" };
+    // Two hours before the seller's counter-offer runs out (the buyer's turn).
+    case "OFFER_EXPIRING":
+      return { text: `2 hours left to answer the counter-offer${amt ? ` of ${amt}` : ""} on ${what}`, target: thread, tone: "info" };
     case "OFFER_REACTIVATED":
       // Neutral on purpose: the offer is open again, nobody has been chosen.
       return { text: `Your offer on ${what} is active again. The seller may get in touch.`, target: thread, tone: "info" };
     case "ITEM_GONE":
       return { text: `${what} is no longer available, so your claim has closed`, target: thread, tone: "bad" };
+    // The seller moved. The address itself is only ever in the chat, which
+    // this opens.
+    case "PICKUP_ADDRESS_UPDATED":
+      return { text: `Pickup address updated for ${what}`, target: thread, tone: "info" };
     case "QUESTION_ASKED":
       return { text: `${who} asked a question about ${what}`, target: { role: "seller", tab: "questions" }, tone: "info" };
     case "QUESTION_ANSWERED":

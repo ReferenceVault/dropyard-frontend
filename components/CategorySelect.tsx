@@ -201,7 +201,7 @@ export function CategoryPicker({
                   background: isActive ? T.c.greenMist : "transparent",
                   outline: isActive ? "2px solid " + accent : "none", outlineOffset: -2,
                 }}>
-                <span aria-hidden style={{ width: 26, fontSize: 18, textAlign: "center", flexShrink: 0 }}>{o.category ? o.category.emoji : "✨"}</span>
+                <span aria-hidden style={{ width: 26, fontSize: 18, textAlign: "center", flexShrink: 0 }}>{o.category ? o.category.emoji : "🗂️"}</span>
                 <span style={{ flex: 1, minWidth: 0 }}>
                   <span style={{ display: "block", fontFamily: T.font, fontSize: 14, fontWeight: 700, color: T.c.ink }}>
                     <Highlight text={label} query={query} />

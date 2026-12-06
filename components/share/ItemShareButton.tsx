@@ -22,13 +22,15 @@ export interface ShareableItem { id: string; title: string; price?: number | nul
 //   card: buyer dashboard cards (pale green disc, flat, as their old button)
 //   chip: buyer dashboard sneak-peek cards (32px white disc beside a 32px
 //         heart), with an invisible 44px tap area around it
-const LOOKS = {
+// Exported for the envelope that takes the heart's place on a claimed item
+// (components/messages/MessageSellerButton.tsx), so the two discs match.
+export const SHARE_BUTTON_LOOKS = {
   home: "bg-[#EFF7ED] text-dy-green shadow-[0_4px_12px_-4px_rgba(15,54,11,0.25)] hover:bg-dy-pale hover:text-dy-green-strong",
   card: "bg-[#EFF7ED] text-[#308424] hover:bg-dy-pale hover:text-dy-green-strong",
   chip: "relative bg-white/92 text-[#308424] shadow-[0_2px_6px_rgba(31,29,25,0.15)] hover:bg-white before:absolute before:-inset-1.5 before:content-['']",
 } as const;
 
-export function ItemShareButton({ item, className = "", look = "home" }: { item: ShareableItem; className?: string; look?: keyof typeof LOOKS }) {
+export function ItemShareButton({ item, className = "", look = "home" }: { item: ShareableItem; className?: string; look?: keyof typeof SHARE_BUTTON_LOOKS }) {
   const [open, setOpen] = useState(false);
 
   async function onShare() {
@@ -60,7 +62,7 @@ export function ItemShareButton({ item, className = "", look = "home" }: { item:
         onClick={onShare}
         aria-label={`Share ${item.title}`}
         aria-haspopup="dialog"
-        className={`dy-focus flex shrink-0 items-center justify-center rounded-full transition-colors ${LOOKS[look]} ${className}`}
+        className={`dy-focus flex shrink-0 items-center justify-center rounded-full transition-colors ${SHARE_BUTTON_LOOKS[look]} ${className}`}
       >
         <Share2 className="h-[46%] w-[46%]" strokeWidth={2} aria-hidden />
       </button>

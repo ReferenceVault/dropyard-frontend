@@ -2,12 +2,10 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { dropOpenDay, dropOpenHourLong, dropCloseDay, dropCloseHourLong, DROP_OPEN_DAY, DROP_OPEN_HOUR, DROP_CLOSE_DAY, DROP_CLOSE_HOUR } from "@/lib/dropCycle";
+import { DROP_ZONE_ABBR, dropOpenDay, dropOpenHourLong, dropCloseDay, dropCloseHourLong } from "@/lib/dropCycle";
 
-// Length of the Drop in hours, from the schedule (Sat 08:00 → Sun 19:00 = 35).
-const DROP_HOURS = (((DROP_CLOSE_DAY - DROP_OPEN_DAY + 7) % 7) * 24) + DROP_CLOSE_HOUR - DROP_OPEN_HOUR;
-
-const LAST_UPDATED = "May 27, 2026";
+// Date: lib/legalDates.
+import { FAQ_LAST_UPDATED as LAST_UPDATED } from "@/lib/legalDates";
 
 const Icon = {
   Rocket: (p: any) => (
@@ -31,8 +29,8 @@ const Icon = {
   User: (p: any) => (
     <svg viewBox="0 0 24 24" fill="none" {...p}><circle cx="12" cy="8" r="4" stroke="currentColor" strokeWidth="2"/><path d="M4 21c0-4 4-7 8-7s8 3 8 7" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
   ),
-  Sparkle: (p: any) => (
-    <svg viewBox="0 0 24 24" fill="none" {...p}><path d="M12 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2 2-5zM19 14l1 2.5 2.5 1-2.5 1L19 21l-1-2.5-2.5-1 2.5-1L19 14z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round"/></svg>
+  Clock: (p: any) => (
+    <svg viewBox="0 0 24 24" fill="none" {...p}><circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="2"/><path d="M12 7v5l3 2" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
   ),
   Search: (p: any) => (
     <svg viewBox="0 0 24 24" fill="none" {...p}><circle cx="11" cy="11" r="7" stroke="currentColor" strokeWidth="2"/><path d="M21 21l-5-5" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
@@ -54,7 +52,10 @@ type Category = {
   Icon: any;
   accent: "green" | "amber" | "violet" | "rose" | "sky";
   intro?: React.ReactNode;
-  qs: { q: string; a: React.ReactNode }[];
+  // `id`: a stable anchor (/faq#<id>) that opens the answer and scrolls to
+  // it. Linked from outside, so don't rename: #delete-account is the Google
+  // Play account-deletion link.
+  qs: { q: string; a: React.ReactNode; id?: string }[];
 };
 
 const accentClasses: Record<string, { bg: string; text: string; ring: string; dot: string; border: string }> = {
@@ -190,9 +191,11 @@ const categories: Category[] = [
         a: (
           <>
             <p>
-              Every <strong>{dropOpenDay()} {dropOpenHourLong()} through {dropCloseDay()} {dropCloseHourLong()}</strong> —
-              that&apos;s a {DROP_HOURS}-hour window where the week&apos;s new listings are
-              live alongside everything already on the Shelf.
+              {/* The window, not a length in hours: 35, but 34 or 36 on
+                  the two DST weekends. */}
+              Every <strong>{dropOpenDay()} {dropOpenHourLong()} to {dropCloseDay()} {dropCloseHourLong()} {DROP_ZONE_ABBR}</strong>,
+              the week&apos;s new listings are live alongside everything
+              already on the Shelf.
             </p>
             <p className="mt-3">
               Items that don&apos;t sell during the Drop don&apos;t disappear —
@@ -270,17 +273,19 @@ const categories: Category[] = [
         q: "Should I put my item in the Drop or on the Shelf?",
         a: (
           <>
-            <p>It mostly comes down to when you want your item to first appear.</p>
+            {/* "Claimable", not "visible": buyers see queued Drop items in the
+                sneak peek from Thursday; they can claim them from Saturday. */}
+            <p>It mostly comes down to when you want your item to become claimable.</p>
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
               <div className="rounded-xl border-2 border-emerald-200 bg-emerald-50/60 p-4">
                 <p className="text-[11px] font-black uppercase tracking-wider text-emerald-700">
                   Choose the Drop
                 </p>
                 <p className="mt-2 text-[13px] text-slate-700">
-                  If you want your item to debut Saturday morning alongside the
+                  If you want your item to go on sale Saturday morning alongside the
                   rest of the week&apos;s new listings — the equivalent of saving
-                  it up for the big yard sale day. Won&apos;t be visible until
-                  {" "}{dropOpenHourLong()} {dropOpenDay()}.
+                  it up for the big yard sale day. Won&apos;t be claimable until
+                  {" "}<span className="whitespace-nowrap">{dropOpenHourLong()} {dropOpenDay()} {DROP_ZONE_ABBR}</span>.
                 </p>
               </div>
               <div className="rounded-xl border-2 border-amber-200 bg-amber-50/60 p-4">
@@ -288,9 +293,9 @@ const categories: Category[] = [
                   Choose the Shelf
                 </p>
                 <p className="mt-2 text-[13px] text-slate-700">
-                  If you want your item visible right away. Shelf items are
-                  claimable any time, and they automatically join every Drop until
-                  they sell, so you don&apos;t give up visibility by listing now.
+                  If you want your item claimable right away. Shelf items stay
+                  up until they sell, and they automatically join every Drop, so
+                  you don&apos;t give up visibility by listing now.
                 </p>
               </div>
             </div>
@@ -599,13 +604,31 @@ const categories: Category[] = [
         ),
       },
       {
+        id: "delete-account",
         q: "How do I delete my account?",
         a: (
-          <p>
-            Email <InfoMailLink /> and ask us to close it. We&apos;ll delete your
-            personal information within <strong>30 days</strong>, except for the
-            small set of records we&apos;re required by law to keep.
-          </p>
+          // What DELETE /api/auth/me does (dropyard_backend lib/accountDeletion):
+          // at once, no waiting period; the account row is anonymised, and
+          // messages, completed sales and reviews stay as the other person's
+          // record. components/settings/DeleteAccountSection is the button.
+          <>
+            <p>
+              Open the account menu (your initials or photo, top right), choose{" "}
+              <strong>Account settings</strong> (on the seller side, then{" "}
+              <strong>Account</strong>), and select <strong>Delete account</strong>{" "}
+              at the bottom. Confirm with your password, or your email if you
+              sign in with Google.
+            </p>
+            <p className="mt-3">
+              It happens straight away. Your profile, address, photo, saved
+              items and preferences are erased, and you&apos;re signed out
+              everywhere. Your listings come down, and any open claims or
+              offers, as buyer or seller, are cancelled and the other person is
+              told. Past messages, completed sales and reviews stay with the
+              other person, shown as &ldquo;Deleted user&rdquo;.
+            </p>
+            <p className="mt-3">If you can&apos;t sign in, email <InfoMailLink />.</p>
+          </>
         ),
       },
       {
@@ -634,7 +657,7 @@ const categories: Category[] = [
   {
     id: "whats-coming",
     title: "What's coming",
-    Icon: Icon.Sparkle,
+    Icon: Icon.Clock,
     accent: "amber",
     qs: [
       {
@@ -872,6 +895,7 @@ export default function FAQPage() {
                   {cat.qs.map((qa, i) => (
                     <FAQItem
                       key={i}
+                      id={qa.id}
                       q={qa.q}
                       a={qa.a}
                       accent={cat.accent}
@@ -931,11 +955,13 @@ export default function FAQPage() {
 }
 
 function FAQItem({
+  id,
   q,
   a,
   accent,
   defaultOpen = false,
 }: {
+  id?: string;
   q: string;
   a: React.ReactNode;
   accent: "green" | "amber" | "violet" | "rose" | "sky";
@@ -948,9 +974,24 @@ function FAQItem({
     if (defaultOpen) setOpen(true);
   }, [defaultOpen]);
 
+  // Linked to directly (/faq#delete-account): open on arrival, and when the
+  // hash changes to it on this page. lib/hashScroll (HashScroll, in the root
+  // layout) scrolls here and follows the answer while it expands.
+  useEffect(() => {
+    if (!id) return;
+    const openIfTarget = () => { if (window.location.hash === "#" + id) setOpen(true); };
+    openIfTarget();
+    window.addEventListener("hashchange", openIfTarget);
+    return () => window.removeEventListener("hashchange", openIfTarget);
+  }, [id]);
+
   return (
     <div
-      className={`group rounded-2xl border bg-white transition-all ${
+      // scroll-margin: clear of the fixed header (80px, 92px at xl).
+      // tabIndex -1: hashScroll moves focus here after scrolling.
+      id={id}
+      tabIndex={id ? -1 : undefined}
+      className={`group scroll-mt-28 rounded-2xl border bg-white outline-none transition-all xl:scroll-mt-32 ${
         open
           ? `${C.border} shadow-md`
           : "border-slate-200 hover:border-slate-300 hover:shadow-sm"

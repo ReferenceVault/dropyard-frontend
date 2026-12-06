@@ -10,6 +10,7 @@ import {
   Star, Settings, BarChart3, Bell, Award, Leaf, Send, Share2, AlertCircle,
   Search, CreditCard as CardIcon
 } from "lucide-react";
+import { dropOpenDay, dropOpenHourLong, dropCloseDay, dropCloseHourLong, DROP_ZONE_ABBR } from "@/lib/dropCycle";
 
 /* ============================================================
    DESIGN SYSTEM — warm community, Nunito, brand-aligned
@@ -2295,7 +2296,7 @@ function ManualItemForm({ onDone, onBack, onGoToItems, acceptedMethods = { cash:
           </h2>
           <p style={{ fontSize: 14, color: C.mink, lineHeight: 1.7, marginBottom: 24, fontFamily: F.body }}>
             {saved === "drop"
-              ? "Your item will go live in this Saturday's Drop. Buyers can claim it during the 48-hour window."
+              ? `Your item will go live in this ${dropOpenDay()}'s Drop. Buyers can claim it from ${dropOpenDay()} ${dropOpenHourLong()} to ${dropCloseDay()} ${dropCloseHourLong()} ${DROP_ZONE_ABBR}.`
               : saved === "shelf"
               ? "Your item is now available on the Shelf. Buyers can browse and claim it anytime."
               : "Your draft has been saved. Go to My Items to finish it and choose where to list it."}

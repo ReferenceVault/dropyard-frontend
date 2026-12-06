@@ -14,6 +14,9 @@ import { ModalA11y } from "@/components/ModalA11y";
 import { ModalPortal } from "@/components/ModalPortal";
 import { Z, DIALOG_PANEL, dialogHead, dialogFoot } from "@/lib/layers";
 import DeleteAccountSection from "@/components/settings/DeleteAccountSection";
+import NotificationSettings from "@/components/settings/NotificationSettings";
+import AddressSection from "@/components/settings/AddressSection";
+import { ServiceAreaNote } from "@/components/settings/ServiceAreaNote";
 import ProfilePictureSection from "@/components/settings/ProfilePictureSection";
 import { Field as SF_Field, Input as SF_Input, PasswordInput as SF_PasswordInput, ErrorBanner as SF_ErrorBanner, SaveRow as SF_SaveRow, SuccessBanner as SF_SuccessBanner, Toggle as Settings_Toggle } from "@/components/settings/SettingsFields";
 import { TypeBadge, HistoryThumb, MonthGroup, Dot, StatGrid, PageHeader, newestFirst } from "@/components/history/HistoryParts";
@@ -43,15 +46,19 @@ import {
   formatCompactCountdown,
   dropOpenDay,
   dropOpenHour,
+  dropOpenHourLong,
   dropOpenHourCompact,
+  dropCloseDay,
+  dropCloseHourLong,
+  DROP_ZONE_ABBR,
   dropDayOf,
   dropTimeOf,
-  hoursSinceLastDropClose,
+  afterDropDisplay,
 } from "@/lib/dropCycle";
+import { co2KgEstimate } from "@/lib/impact";
 import { submitSubmission, isValidEmail } from "@/lib/submissions";
 import {
   BARRHAVEN_NEIGHBOURHOODS,
-  SUPPORT_EMAIL,
   findNeighbourhood,
   formatPostalCode,
   groupedNeighbourhoodOptions,
@@ -59,18 +66,19 @@ import {
   serviceAreaForPostalCode,
 } from "@/lib/barrhaven";
 import {
-  Camera, X, Check, ChevronRight, ChevronLeft, ChevronDown, Sparkles, Zap,
+  Camera, X, Check, ChevronRight, ChevronLeft, ChevronDown, Lightbulb, Zap,
   MessageCircle, Package, Eye, ArrowRight, User, Calendar,
   CheckCircle, MapPin, LayoutGrid, Box, DollarSign, ClipboardList,
   MessageSquare, Plus, Truck, History, ArrowLeft, Shield, Tag, TrendingDown,
-  Home, Heart, Mail, Info, Lock, CreditCard, Banknote, Upload, RefreshCw,
+  Home, Heart, Mail, Info, Banknote, Upload, RefreshCw,
   Star, Settings, Bell, Award, Leaf, Send, Share2, AlertCircle,
   Search, CreditCard as CardIcon, LogOut, Loader2, ShoppingBag, Archive,
   Paperclip, Smile, Flag, ExternalLink
 } from "lucide-react";
-import { Pencil, Trash2, CalendarClock, UserX, Undo2, FileDown, HelpCircle, ShoppingCart, PanelLeft } from "lucide-react";
+import { Clock, Pencil, Trash2, CalendarClock, UserX, Undo2, FileDown, HelpCircle, ShoppingCart, PanelLeft } from "lucide-react";
 import { ItemActionsMenu } from "@/components/inventory/ItemActionsMenu";
 import { ClaimCardFrame, PriceTag } from "@/components/inventory/ClaimCardParts";
+import { CLAIM_URGENCY, orderByUrgency, holdOrder } from "@/components/inventory/claimOrder";
 import { SellerDropSign } from "@/components/inventory/SellerDropSign";
 import { FilterTag } from "@/components/inventory/FilterTag";
 import { signState } from "@/components/inventory/sellerDropSignCopy";
@@ -632,7 +640,7 @@ function MobileBottomNav({ activeView, onNav, messagesUnread = 0, questionsPendi
     { id: "items",      label: "Items",    icon: Box,           matches: ["items","orders","claims","pickups","edit-item","item-detail","questions"], badge: questionsPending > 0 ? questionsPending : null },
     { id: "add-manual", label: "Sell",     icon: Plus,          matches: ["add-manual","add-chooser","add-ai","ai-setup","ai-photos"], primary: true },
     { id: "messages",   label: "Messages", icon: MessageSquare, matches: ["messages"], badge: messagesUnread > 0 ? messagesUnread : null },
-    { id: "you",        label: "You",      icon: User,          matches: ["history","settings","ai-plan"], menu: true },
+    { id: "you",        label: "You",      icon: User,          matches: ["history","settings"], menu: true },
   ];
   const youItems = [
     { id: "history",  label: "History",        icon: History },
@@ -757,9 +765,6 @@ function MobileBottomNav({ activeView, onNav, messagesUnread = 0, questionsPendi
   );
 }
 
-// `aiPlan` was only ever read to decide whether to show the "3/5" pill, so it
-// leaves with it. AIPlanView still takes it — that view is where a real plan
-// state would belong.
 function Sidebar({ activeView, onNav, onSwitchRole, collapsed = false, messagesUnread = 0, questionsPending = 0, otherUnread = 0 }) {
   // The client's sidebar: one list, a divider before Settings.
   const items = [
@@ -777,7 +782,7 @@ function Sidebar({ activeView, onNav, onSwitchRole, collapsed = false, messagesU
   }
   function isActive(item) {
     if (item.group === "inv") return ["items","orders","claims","pickups","questions","item-detail","edit-item","add-chooser","add-manual","add-ai","ai-setup","ai-photos"].includes(activeView);
-    if (item.id === "settings") return activeView === "settings" || activeView === "ai-plan";
+    if (item.id === "settings") return activeView === "settings";
     return activeView === item.id;
   }
   // Unread conversations on Messages; unanswered questions on My Items
@@ -951,7 +956,6 @@ function labelForView(view) {
   if (view === "messages")     return "Messages";
   if (view === "history")      return "History";
   if (view === "settings")     return "Settings";
-  if (view === "ai-plan")      return "AI plan";
   if ([
     "items","orders","claims","pickups","questions","item-detail",
     "edit-item","add-chooser","add-manual","add-ai","ai-setup","ai-photos",
@@ -1046,12 +1050,21 @@ const _SH_MD = "0 4px 12px rgba(31, 29, 25, 0.08), 0 2px 4px rgba(31, 29, 25, 0.
 // Sell-with-AI teaser. Compact opt-in card with rotating capability ticker.
 // The notify CTA posts a SELLER_AI_WAITLIST submission so admins see it in
 // the Inbox.
+// Kraft, as on Settings → Subscription's AI Seller Agent card (and the For
+// Sellers refresh): no AI purple. Text #684822 is 7.4:1 on the tint; the
+// button's #FFE7C2 on #3B2410 about 12:1.
+const KRAFT = {
+  mist: "#FBF1DF", tint: "#F6E6C8", line: "#E8CFA2",
+  text: "#684822", accent: "#8A5A1E",
+  button: "#3B2410", buttonText: "#FFE7C2", buttonEdge: "#24160A",
+};
+
 function SellWithAITeaser({ notified, onNotify }) {
   const features = [
     { icon: Camera,         label: "Create listings from photos" },
     { icon: MessageSquare,  label: "Answer buyer questions instantly" },
     { icon: RefreshCw,      label: "Negotiate offers automatically" },
-    { icon: Sparkles,       label: "5 free listings every month" },
+    { icon: Tag,       label: "5 free listings every month" },
   ];
 
   const [activeFeature, setActiveFeature] = useState(0);
@@ -1074,23 +1087,23 @@ function SellWithAITeaser({ notified, onNotify }) {
         marginBottom: 24,
         borderRadius: 18,
         padding: "22px 26px",
-        background: "linear-gradient(135deg, " + C.aiMist + " 0%, " + C.paper + " 78%)",
-        border: "1px solid " + C.ai + "30",
+        background: "linear-gradient(135deg, " + KRAFT.mist + " 0%, " + C.paper + " 78%)",
+        border: "1px solid " + KRAFT.line,
         boxShadow: _SH_MD + ", inset 0 1px 0 rgba(255,255,255,0.7)",
         position: "relative", overflow: "hidden",
       }}
     >
-      <div style={{ position: "absolute", top: -50, right: -20, width: 180, height: 180, borderRadius: "50%", background: "radial-gradient(circle, " + C.ai + "1a 0%, transparent 70%)", pointerEvents: "none" }}/>
-      <div style={{ position: "absolute", bottom: -40, left: 30, width: 100, height: 100, borderRadius: "50%", background: "radial-gradient(circle, " + C.ai + "0d 0%, transparent 70%)", pointerEvents: "none" }}/>
+      <div style={{ position: "absolute", top: -50, right: -20, width: 180, height: 180, borderRadius: "50%", background: "radial-gradient(circle, " + KRAFT.line + "66 0%, transparent 70%)", pointerEvents: "none" }}/>
+      <div style={{ position: "absolute", bottom: -40, left: 30, width: 100, height: 100, borderRadius: "50%", background: "radial-gradient(circle, " + KRAFT.line + "33 0%, transparent 70%)", pointerEvents: "none" }}/>
 
       <div style={{ position: "relative", display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 24 }}>
         <div style={{ flex: 1, minWidth: "min(280px, 100%)" }}>
-          <div style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "5px 11px", borderRadius: 999, background: C.ai, marginBottom: 12, boxShadow: _SH_XS }}>
-            <Sparkles size={11} style={{ color: "#fff" }} strokeWidth={2.6}/>
-            <span style={{ fontFamily: F.head, fontSize: 10, fontWeight: 900, color: "#fff", letterSpacing: "0.1em", textTransform: "uppercase" }}>Coming soon</span>
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "5px 11px", borderRadius: 999, background: KRAFT.tint, marginBottom: 12, boxShadow: _SH_XS }}>
+            <Clock size={11} style={{ color: KRAFT.text }} strokeWidth={2.6}/>
+            <span style={{ fontFamily: F.head, fontSize: 10, fontWeight: 900, color: KRAFT.text, letterSpacing: "0.1em", textTransform: "uppercase" }}>Coming soon</span>
           </div>
           <h2 style={{ fontFamily: F.head, fontSize: 28, fontWeight: 900, color: C.ink, letterSpacing: "-0.035em", lineHeight: 1.08, marginBottom: 12 }}>
-            Sell with <span style={{ color: C.ai }}>AI</span>
+            Sell with <span style={{ color: KRAFT.accent }}>AI</span>
           </h2>
 
           {/* Rolling feature ticker */}
@@ -1098,13 +1111,13 @@ function SellWithAITeaser({ notified, onNotify }) {
             <div style={{
               width: 32, height: 32, borderRadius: 10,
               background: "rgba(255, 255, 255, 0.7)",
-              border: "1px solid " + C.ai + "30",
+              border: "1px solid " + KRAFT.line,
               display: "flex", alignItems: "center", justifyContent: "center",
               flexShrink: 0,
               boxShadow: _SH_XS,
               transition: "all 220ms cubic-bezier(0.25, 1, 0.5, 1)",
             }}>
-              <ActiveIcon size={15} style={{ color: C.ai }} strokeWidth={2.4}/>
+              <ActiveIcon size={15} style={{ color: KRAFT.text }} strokeWidth={2.4}/>
             </div>
             <p
               key={activeFeature}
@@ -1130,7 +1143,7 @@ function SellWithAITeaser({ notified, onNotify }) {
                   aria-label={"Show feature " + (i + 1)}
                   style={{
                     width: on ? 22 : 7, height: 7, borderRadius: 999,
-                    background: on ? C.ai : C.ai + "30",
+                    background: on ? KRAFT.text : KRAFT.line,
                     border: "none", cursor: "pointer", padding: 0,
                     transition: "all 220ms cubic-bezier(0.25, 1, 0.5, 1)",
                   }}
@@ -1168,9 +1181,9 @@ function SellWithAITeaser({ notified, onNotify }) {
                 display: "flex", alignItems: "center", justifyContent: "center", gap: 8,
                 padding: "13px 22px", borderRadius: 999, border: "none", cursor: "pointer",
                 fontFamily: F.head, fontSize: 13, fontWeight: 800, letterSpacing: "-0.005em",
-                background: "linear-gradient(180deg, " + C.ai + " 0%, #6628D1 100%)",
-                color: "#fff",
-                boxShadow: "0 2px 0 #4F1FAA, " + _SH_SM,
+                background: KRAFT.button,
+                color: KRAFT.buttonText,
+                boxShadow: "0 2px 0 " + KRAFT.buttonEdge + ", " + _SH_SM,
               }}
             >
               <Bell size={14} strokeWidth={2.4}/> Notify me when it&apos;s ready
@@ -1495,287 +1508,6 @@ function Overview({ onNav, user, sellerItems = null, accessToken = null, goToIte
   );
 }
 
-function UpgradeToProModal({ onClose, onSuccess }) {
-  const { isMobile } = useViewport();
-  const [name, setName]     = useState("");
-  const [card, setCard]     = useState("");
-  const [exp, setExp]       = useState("");
-  const [cvc, setCvc]       = useState("");
-  const [postal, setPostal] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [done, setDone]     = useState(false);
-
-  function fmtCard(v) { return v.replace(/\D/g, "").slice(0, 16).replace(/(.{4})/g, "$1 ").trim(); }
-  function fmtExp(v)  { const n = v.replace(/\D/g, "").slice(0, 4); return n.length >= 3 ? n.slice(0, 2) + "/" + n.slice(2) : n; }
-
-  const valid = name.trim().length > 1 && card.replace(/\s/g, "").length === 16 && /^\d{2}\/\d{2}$/.test(exp) && cvc.length >= 3 && postal.trim().length >= 3;
-
-  function handleSubmit() {
-    if (!valid || submitting) return;
-    setSubmitting(true);
-    setTimeout(() => { setSubmitting(false); setDone(true); setTimeout(() => { onSuccess(); }, 900); }, 1100);
-  }
-
-  if (done) {
-    return (
-      <ModalPortal>
-      <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(31, 29, 25, 0.5)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: Z.modal, padding: isMobile ? 16 : 24, backdropFilter: "blur(4px)" }}>
-        <div onClick={e => e.stopPropagation()} className={"fade-in " + DIALOG_PANEL} style={{ width: 440, maxWidth: "100%", borderRadius: 24, background: C.paper, padding: isMobile ? 26 : 36, boxShadow: "0 24px 64px rgba(31, 29, 25, 0.2)", textAlign: "center" }}>
-          <div style={{ width: 64, height: 64, borderRadius: 20, background: C.greenMist, display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto 18px" }}>
-            <CheckCircle size={32} style={{ color: C.greenDeep }} strokeWidth={2.4}/>
-          </div>
-          <h3 style={{ fontFamily: F.head, fontSize: 20, fontWeight: 900, color: C.ink, marginBottom: 8, letterSpacing: "-0.01em" }}>Welcome to Pro!</h3>
-          <p style={{ fontFamily: F.body, fontSize: 13, fontWeight: 500, color: C.mink, lineHeight: 1.6 }}>Your Pro features are now active. Unlimited AI listings, full negotiation, and priority processing — all yours.</p>
-        </div>
-      </div>
-      </ModalPortal>
-    );
-  }
-
-  return (
-    <ModalPortal>
-    <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(31, 29, 25, 0.5)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: Z.modal, padding: 24, backdropFilter: "blur(4px)" }}>
-      <div onClick={e => e.stopPropagation()} className={"fade-in " + DIALOG_PANEL} style={{ width: "100%", maxWidth: 480, borderRadius: 24, background: C.paper, boxShadow: "0 24px 64px rgba(31, 29, 25, 0.2)" }}>
-        {/* Header — brand violet/AI gradient; stays at the top while the form scrolls. */}
-        <div style={{ ...dialogHead(0), padding: "22px 26px", background: "linear-gradient(135deg, " + C.ai + ", #6D28D9)", color: "#fff" }}>
-          <button onClick={onClose} style={{ position: "absolute", top: 14, right: 14, width: 30, height: 30, borderRadius: "50%", border: "none", background: "rgba(255,255,255,0.18)", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
-            <X size={14} style={{ color: "#fff" }}/>
-          </button>
-          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
-            <Sparkles size={18} strokeWidth={2.2}/>
-            <span style={{ fontFamily: F.head, fontSize: 11, fontWeight: 800, letterSpacing: "0.14em", textTransform: "uppercase", opacity: 0.9 }}>Upgrade to Pro</span>
-          </div>
-          <p style={{ fontFamily: F.head, fontSize: 22, fontWeight: 900, letterSpacing: "-0.02em", marginBottom: 4 }}>$4.99 <span style={{ fontSize: 14, fontWeight: 600, opacity: 0.75 }}>/ month</span></p>
-          <p style={{ fontFamily: F.body, fontSize: 13, fontWeight: 500, opacity: 0.85, lineHeight: 1.5 }}>Unlimited AI listings, full buyer negotiation, no-show re-listing, priority processing.</p>
-        </div>
-
-        {/* Form body */}
-        <div style={{ padding: isMobile ? "18px 16px" : "22px 26px" }}>
-          <div style={{ marginBottom: 14 }}>
-            <label style={{ fontFamily: F.head, fontSize: 11, fontWeight: 800, color: C.mink, letterSpacing: "0.08em", textTransform: "uppercase", marginBottom: 6, display: "block" }}>Cardholder name</label>
-            <input type="text" value={name} onChange={e => setName(e.target.value)} placeholder="Alex Anderson" style={{ width: "100%", padding: "11px 14px", borderRadius: 12, border: "1.5px solid " + C.fawn, fontFamily: F.body, fontSize: 14, fontWeight: 600, color: C.ink, outline: "none", background: C.paper, boxSizing: "border-box" }}/>
-          </div>
-
-          <div style={{ marginBottom: 14 }}>
-            <label style={{ fontFamily: F.head, fontSize: 11, fontWeight: 800, color: C.mink, letterSpacing: "0.08em", textTransform: "uppercase", marginBottom: 6, display: "block" }}>Card number</label>
-            <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "11px 14px", borderRadius: 12, border: "1.5px solid " + C.fawn, background: C.paper }}>
-              <CreditCard size={16} style={{ color: C.mink, flexShrink: 0 }}/>
-              <input type="text" value={card} onChange={e => setCard(fmtCard(e.target.value))} placeholder="1234 5678 9012 3456" inputMode="numeric" style={{ flex: 1, border: "none", outline: "none", fontFamily: F.body, fontSize: 14, fontWeight: 600, color: C.ink, background: "transparent" }}/>
-            </div>
-          </div>
-
-          <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr 1fr" : "1fr 1fr 1fr", gap: 10, marginBottom: 18 }}>
-            <div>
-              <label style={{ fontFamily: F.head, fontSize: 11, fontWeight: 800, color: C.mink, letterSpacing: "0.08em", textTransform: "uppercase", marginBottom: 6, display: "block" }}>Expires</label>
-              <input type="text" value={exp} onChange={e => setExp(fmtExp(e.target.value))} placeholder="MM/YY" inputMode="numeric" style={{ width: "100%", padding: "11px 14px", borderRadius: 12, border: "1.5px solid " + C.fawn, fontFamily: F.body, fontSize: 14, fontWeight: 600, color: C.ink, outline: "none", background: C.paper, boxSizing: "border-box" }}/>
-            </div>
-            <div>
-              <label style={{ fontFamily: F.head, fontSize: 11, fontWeight: 800, color: C.mink, letterSpacing: "0.08em", textTransform: "uppercase", marginBottom: 6, display: "block" }}>CVC</label>
-              <input type="text" value={cvc} onChange={e => setCvc(e.target.value.replace(/\D/g, "").slice(0, 4))} placeholder="123" inputMode="numeric" style={{ width: "100%", padding: "11px 14px", borderRadius: 12, border: "1.5px solid " + C.fawn, fontFamily: F.body, fontSize: 14, fontWeight: 600, color: C.ink, outline: "none", background: C.paper, boxSizing: "border-box" }}/>
-            </div>
-            <div>
-              <label style={{ fontFamily: F.head, fontSize: 11, fontWeight: 800, color: C.mink, letterSpacing: "0.08em", textTransform: "uppercase", marginBottom: 6, display: "block" }}>Postal</label>
-              <input type="text" value={postal} onChange={e => setPostal(e.target.value.toUpperCase().slice(0, 7))} placeholder="K2J 6T8" style={{ width: "100%", padding: "11px 14px", borderRadius: 12, border: "1.5px solid " + C.fawn, fontFamily: F.body, fontSize: 14, fontWeight: 600, color: C.ink, outline: "none", background: C.paper, boxSizing: "border-box" }}/>
-            </div>
-          </div>
-
-          {/* Lock note */}
-          <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 12px", borderRadius: 10, background: C.sand, border: "1px solid " + C.fawn, marginBottom: 18 }}>
-            <Lock size={12} style={{ color: C.mink, flexShrink: 0 }}/>
-            <p style={{ fontFamily: F.body, fontSize: 11, fontWeight: 500, color: C.mink, lineHeight: 1.5 }}>Encrypted in transit. We never see or store your card details — they're tokenized by our payment processor.</p>
-          </div>
-
-          {/* CTA — kept in view at the bottom of the panel. */}
-          <div style={{ paddingTop: 2, ...dialogFoot(isMobile ? 18 : 22) }}>
-          <button onClick={handleSubmit} disabled={!valid || submitting} className="cta-primary" style={{
-            width: "100%", padding: "14px 0", borderRadius: 999, border: "none",
-            cursor: !valid || submitting ? "not-allowed" : "pointer",
-            fontFamily: F.head, fontSize: 14, fontWeight: 800,
-            background: !valid || submitting ? C.smoke : "linear-gradient(135deg, " + C.ai + ", #6D28D9)",
-            color: !valid || submitting ? C.ash : "#fff",
-            boxShadow: !valid || submitting ? "none" : "0 4px 14px " + C.ai + "40",
-            display: "flex", alignItems: "center", justifyContent: "center", gap: 7,
-          }}>
-            {submitting ? (
-              <>
-                <div style={{ width: 14, height: 14, borderRadius: "50%", border: "2px solid #fff", borderTopColor: "transparent", animation: "spin 0.7s linear infinite" }}/>
-                Processing...
-              </>
-            ) : (
-              <>
-                <Lock size={13} strokeWidth={2.5}/> Subscribe for $4.99/month
-              </>
-            )}
-          </button>
-          <style>{"@keyframes spin { to { transform: rotate(360deg); } }"}</style>
-          <p style={{ fontFamily: F.body, fontSize: 10, fontWeight: 500, color: C.ash, marginTop: 10, textAlign: "center", lineHeight: 1.5 }}>By subscribing, you agree to our Terms. Cancel anytime — Pro features remain active until the end of your billing period.</p>
-          </div>
-        </div>
-      </div>
-    </div>
-    </ModalPortal>
-  );
-}
-
-function AIPlanView({ aiPlan, aiUsed, onUpgrade, onCancel, onBack }) {
-  const isPro = aiPlan === "pro";
-  const [showUpgrade, setShowUpgrade] = useState(false);
-  const openUpgrade = () => setShowUpgrade(true);
-  const handleUpgradeSuccess = () => { setShowUpgrade(false); onUpgrade(); };
-
-  return (
-    <div>
-      <div style={{ marginBottom: 24 }}>
-        <h2 style={{ fontSize: 22, fontWeight: 900, color: C.ink, fontFamily: F.head, marginBottom: 4 }}>Settings</h2>
-        <p style={{ fontSize: 13, color: C.mink, fontFamily: F.body }}>Manage your DropYard preferences and subscriptions.</p>
-      </div>
-
-      <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 16 }}>
-        <div style={{ width: 36, height: 36, borderRadius: 10, background: "linear-gradient(135deg," + C.ai + ",#6D28D9)", display: "flex", alignItems: "center", justifyContent: "center" }}>
-          <Sparkles size={18} style={{ color: "#fff" }} />
-        </div>
-        <div>
-          <p style={{ fontSize: 15, fontWeight: 800, color: C.ink, fontFamily: F.head }}>AI Agent Plan</p>
-          <p style={{ fontSize: 12, color: C.mink, fontFamily: F.body }}>Manage your AI Seller Agent subscription</p>
-        </div>
-      </div>
-
-      {/* Current plan card */}
-      <div style={{ borderRadius: 20, overflow: "hidden", border: isPro ? "2px solid " + C.ai : "2px solid #e2e8f0", marginBottom: 24 }}>
-        <div style={{ padding: "20px 24px", background: isPro ? "linear-gradient(135deg," + C.ai + ",#6D28D9)" : "#f8fafc", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <Sparkles size={20} style={{ color: isPro ? "#fff" : "#94a3b8" }} />
-            <div>
-              <p style={{ fontSize: 18, fontWeight: 900, color: isPro ? "#fff" : "#0f172a", fontFamily: F.head }}>{isPro ? "Pro Plan" : "Free Plan"}</p>
-              <p style={{ fontSize: 12, color: isPro ? "rgba(255,255,255,0.7)" : "#94a3b8", fontFamily: F.body }}>{isPro ? "Unlimited AI listings" : "5 free AI listings per month"}</p>
-            </div>
-          </div>
-          <div style={{ textAlign: "right" }}>
-            <p style={{ fontSize: 24, fontWeight: 900, color: isPro ? "#fff" : "#0f172a", fontFamily: F.head }}>{isPro ? "$4.99" : "$0"}</p>
-            <p style={{ fontSize: 11, color: isPro ? "rgba(255,255,255,0.7)" : "#94a3b8", fontFamily: F.body }}>/month</p>
-          </div>
-        </div>
-        <div style={{ padding: "20px 24px", background: C.paper }}>
-          {!isPro && (
-            <div style={{ marginBottom: 16 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
-                <span style={{ fontSize: 13, fontWeight: 600, color: "#334155", fontFamily: F.body }}>AI Listings Used</span>
-                <span style={{ fontSize: 13, fontWeight: 800, color: aiUsed >= 5 ? "#DC2626" : C.ai, fontFamily: F.head }}>{aiUsed} / 5</span>
-              </div>
-              <div style={{ height: 10, borderRadius: 20, backgroundColor: "#f1f5f9", overflow: "hidden" }}>
-                <div style={{ height: "100%", width: (aiUsed / 5 * 100) + "%", backgroundColor: aiUsed >= 5 ? "#DC2626" : aiUsed >= 4 ? C.oPrimary : C.ai, borderRadius: 20, transition: "width 0.4s" }} />
-              </div>
-              {aiUsed >= 4 && (
-                <p style={{ fontSize: 11, color: aiUsed >= 5 ? "#DC2626" : C.oPrimary, marginTop: 6, fontWeight: 600, fontFamily: F.body }}>
-                  {aiUsed >= 5 ? "You have reached your free limit. Upgrade to continue using AI." : "Almost at your limit! Consider upgrading."}
-                </p>
-              )}
-            </div>
-          )}
-          {isPro && (
-            <div style={{ display: "flex", alignItems: "center", gap: 10, padding: 14, borderRadius: 12, backgroundColor: C.gLightBg, border: "1px solid " + C.gSoft, marginBottom: 16 }}>
-              <CheckCircle size={18} style={{ color: C.gPrimary }} />
-              <div>
-                <p style={{ fontSize: 13, fontWeight: 700, color: C.gDark, fontFamily: F.body }}>Your Pro plan is active</p>
-                <p style={{ fontSize: 11, color: C.mink, fontFamily: F.body }}>Next billing date: May 19, 2026 - Visa ending 4242</p>
-              </div>
-            </div>
-          )}
-          <div style={{ display: "flex", gap: 10 }}>
-            {!isPro && (
-              <button disabled aria-disabled="true" style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 8, padding: "12px 0", borderRadius: 999, border: "none", cursor: "not-allowed", fontSize: 14, fontWeight: 700, fontFamily: F.body, background: C.smoke, color: C.mink, opacity: 0.7 }}>
-                <Sparkles size={16} /> Upgrade to Pro - $4.99/mo
-              </button>
-            )}
-            {isPro && (
-              <button onClick={onCancel} style={{ padding: "10px 20px", borderRadius: 10, border: "1px solid #e2e8f0", cursor: "pointer", fontSize: 12, fontWeight: 600, fontFamily: F.body, background: C.paper, color: C.ash }}>
-                Cancel Subscription
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Plan comparison */}
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
-        {/* Free */}
-        <div style={{ borderRadius: 20, border: !isPro ? "2px solid " + C.ai + "30" : "1px solid #e2e8f0", padding: 24, background: C.paper }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
-            <h3 style={{ fontSize: 18, fontWeight: 800, color: C.ink, fontFamily: F.head }}>Free</h3>
-            {!isPro && <span style={{ fontSize: 10, fontWeight: 800, padding: "3px 10px", borderRadius: 50, backgroundColor: C.aiLight, color: C.ai, fontFamily: F.body }}>CURRENT</span>}
-          </div>
-          <p style={{ fontSize: 28, fontWeight: 900, color: C.ink, fontFamily: F.head, marginBottom: 16 }}>$0<span style={{ fontSize: 14, fontWeight: 500, color: C.ash }}>/mo</span></p>
-          {[
-            "5 AI listings per month",
-            "Photo-to-listing generation",
-            "AI price suggestions",
-            "Basic buyer responses",
-          ].map((f, i) => (
-            <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
-              <Check size={14} style={{ color: C.gPrimary }} />
-              <span style={{ fontSize: 12, color: "#475569", fontFamily: F.body }}>{f}</span>
-            </div>
-          ))}
-        </div>
-
-        {/* Pro */}
-        <div style={{ borderRadius: 20, border: isPro ? "2px solid " + C.ai : "2px solid " + C.aiBorder, padding: 24, backgroundColor: isPro ? "#fff" : C.aiLight, position: "relative" }}>
-          <div style={{ position: "absolute", top: 12, right: 12, fontSize: 9, fontWeight: 800, padding: "3px 10px", borderRadius: 50, background: "linear-gradient(135deg," + C.ai + ",#6D28D9)", color: "#fff", fontFamily: F.body }}>RECOMMENDED</div>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
-            <h3 style={{ fontSize: 18, fontWeight: 800, color: C.ink, fontFamily: F.head }}>Pro</h3>
-            {isPro && <span style={{ fontSize: 10, fontWeight: 800, padding: "3px 10px", borderRadius: 50, backgroundColor: C.aiLight, color: C.ai, fontFamily: F.body }}>CURRENT</span>}
-          </div>
-          <p style={{ fontSize: 28, fontWeight: 900, color: C.ai, fontFamily: F.head, marginBottom: 16 }}>$4.99<span style={{ fontSize: 14, fontWeight: 500, color: C.ash }}>/mo</span></p>
-          {[
-            "Unlimited AI listings",
-            "Everything in Free, plus:",
-            "Full buyer negotiation",
-            "Counter-offer automation",
-            "No-show re-listing",
-            "Price drop suggestions",
-            "Priority AI processing",
-                      ].map((f, i) => (
-            <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
-              {i === 1 ? <span style={{ width: 14 }} /> : <Check size={14} style={{ color: C.ai }} />}
-              <span style={{ fontSize: 12, color: i === 1 ? "#94a3b8" : "#475569", fontWeight: i === 1 ? 600 : 400, fontStyle: i === 1 ? "italic" : "normal", fontFamily: F.body }}>{f}</span>
-            </div>
-          ))}
-          {!isPro && (
-            <button disabled aria-disabled="true" style={{ width: "100%", marginTop: 12, padding: "12px 0", borderRadius: 999, border: "none", cursor: "not-allowed", fontSize: 14, fontWeight: 700, fontFamily: F.body, background: C.smoke, color: C.mink, opacity: 0.7 }}>
-              Upgrade Now
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* FAQ */}
-      <div style={{ marginTop: 24, padding: 20, borderRadius: 16, border: "1px solid " + C.fawn, background: C.paper }}>
-        <h3 style={{ fontSize: 14, fontWeight: 800, color: C.ink, marginBottom: 14, fontFamily: F.head }}>Common Questions</h3>
-        {(() => {
-          const faqs = [
-            { q: "What counts as an AI listing?", a: "Each time AI generates a listing from a photo, it uses one credit. Editing an existing AI listing does not use a credit." },
-            { q: "Can I cancel anytime?", a: "Yes. Cancel anytime from this page. Your Pro features remain active until the end of your billing period." },
-            { q: "When do my free credits reset?", a: "Free credits reset on the 1st of every calendar month. Unused credits don't roll over." },
-            { q: "Are AI-drafted listings visible to buyers as AI-generated?", a: "Buyers don't see an \u201CAI\u201D label, but every AI-drafted listing is reviewed by you before going live. You're always the seller of record." },
-            { q: "Does the AI agent reply to buyers automatically?", a: "Yes — within the rules you set. AI responds to questions using your item details, accepts offers at or above your floor, and counters lower offers. Anything sensitive or uncertain is sent to you for review." },
-            { q: "What happens if the AI gets something wrong?", a: "You can override any AI decision from the Messages view. Your AI agent learns from your edits over time so similar mistakes happen less often." },
-            { q: "Is my payment information secure?", a: "Card details are encrypted in transit and tokenized by our payment processor. We never see or store your full card number." },
-            { q: "Can I switch between Free and Pro?", a: "Yes. Upgrade anytime to unlock unlimited listings. Downgrade anytime — your Pro features stay active until the end of your current billing cycle." },
-          ];
-          return faqs.map((faq, i) => (
-            <div key={i} style={{ padding: "12px 0", borderBottom: i < faqs.length - 1 ? "1px solid " + C.fawn : "none" }}>
-              <p style={{ fontSize: 13, fontWeight: 700, color: C.ink, fontFamily: F.body }}>{faq.q}</p>
-              <p style={{ fontSize: 12, color: C.mink, lineHeight: 1.6, marginTop: 4, fontFamily: F.body }}>{faq.a}</p>
-            </div>
-          ));
-        })()}
-      </div>
-
-      {showUpgrade && <UpgradeToProModal onClose={() => setShowUpgrade(false)} onSuccess={handleUpgradeSuccess}/>}
-    </div>
-  );
-}
-
 /* ============================== AI SETUP ============================== */
 function AISetup({ onComplete, onBack, settings, onSave }) {
   const [priceFloor, setPriceFloor] = useState(settings.priceFloor || 80);
@@ -1823,7 +1555,7 @@ function AISetup({ onComplete, onBack, settings, onSave }) {
           <ArrowLeft size={14} /> Back
         </button>
         <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 14px", borderRadius: 50, backgroundColor: C.aiLight, border: "1px solid " + C.aiBorder }}>
-          <Sparkles size={14} style={{ color: C.ai }} />
+          <Lightbulb size={14} style={{ color: C.ai }} />
           <span style={{ fontSize: 12, fontWeight: 800, color: C.ai, fontFamily: F.body }}>AI Seller Agent Setup</span>
         </div>
       </div>
@@ -1832,7 +1564,7 @@ function AISetup({ onComplete, onBack, settings, onSave }) {
           <div style={{ padding: 20, borderRadius: 16, marginBottom: 16, background: "linear-gradient(135deg," + C.aiLight + ",#EDE9FE)", border: "1px solid " + C.aiBorder }}>
             <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
               <div style={{ width: 40, height: 40, borderRadius: 12, background: "linear-gradient(135deg," + C.ai + ",#6D28D9)", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                <Sparkles size={18} style={{ color: "#fff" }} />
+                <Lightbulb size={18} style={{ color: "#fff" }} />
               </div>
               <div>
                 <p style={{ fontSize: 15, fontWeight: 800, color: C.gDark, fontFamily: F.head }}>Set up your AI agent</p>
@@ -2064,12 +1796,12 @@ function AddItemsChooser({ onManual, onAI, onBack }) {
         }}>
           <div style={{ position: "absolute", top: -20, right: -20, width: 80, height: 80, borderRadius: "50%", background: C.ai + "15" }}/>
           <div style={{ width: 52, height: 52, borderRadius: 14, background: "linear-gradient(135deg, " + C.ai + ", #6D28D9)", display: "flex", alignItems: "center", justifyContent: "center", marginBottom: 16, boxShadow: "0 4px 14px " + C.ai + "40", position: "relative" }}>
-            <Sparkles size={24} style={{ color: "#fff" }}/>
+            <Lightbulb size={24} style={{ color: "#fff" }}/>
           </div>
           <p style={{ fontFamily: F.head, fontSize: 17, fontWeight: 900, color: C.ink, marginBottom: 6, letterSpacing: "-0.015em" }}>Sell with AI</p>
           <p style={{ fontFamily: F.body, fontSize: 13, fontWeight: 500, color: C.mink, lineHeight: 1.55, marginBottom: 12 }}>Snap a photo, AI writes the title, description, and suggests a price. Handles buyer Q&A automatically.</p>
           <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontFamily: F.head, fontSize: 11, fontWeight: 800, padding: "4px 10px", borderRadius: 999, background: C.ai, color: "#fff" }}>
-            <Sparkles size={11}/> 5 free per month
+            <Tag size={11}/> 5 free per month
           </span>
         </button>
 
@@ -2420,7 +2152,12 @@ function ManualItemForm({ onDone, onBack, onGoToItems, onGoToSettings = null, on
           </h2>
           <p style={{ fontSize: 14, color: C.mink, lineHeight: 1.7, marginBottom: 24, fontFamily: F.body }}>
             {saved === "drop"
-              ? "Your item will go live in this Saturday's Drop. Buyers can claim it during the 48-hour window."
+              // The window from the schedule (lib/dropCycle), not a length:
+              // it's 35 hours, 34 or 36 on the two DST weekends. Listed while
+              // a Drop is live, the item joins it straight away.
+              ? (dropIsLive
+                ? `Your item is in the live Drop now. Buyers can claim it until ${dropCloseDay()} ${dropCloseHourLong()} ${DROP_ZONE_ABBR}.`
+                : `Your item will go live in this ${dropOpenDay()}'s Drop. Buyers can claim it from ${dropOpenDay()} ${dropOpenHourLong()} to ${dropCloseDay()} ${dropCloseHourLong()} ${DROP_ZONE_ABBR}.`)
               : saved === "shelf"
               ? "Your item is now available on the Shelf. Buyers can browse and claim it anytime."
               : "Your draft has been saved. Go to My Items to finish it and choose where to list it."}
@@ -3354,6 +3091,14 @@ function adaptSellerItem(api) {
     // BUG-093 — set when the seller committed the item to a Drop. Distinguishes
     // "queued for Saturday" from a private draft; both are backend DRAFT.
     isQueued:    !!api.queuedAt,
+    // Where buyers see it right now (backend lib/dropPlacement.ts, the same
+    // definition as the Overview's): "live" | "queued" | "shelf" | "draft" |
+    // "off". During a live Drop a Shelf item is "live": buyers get Drop and
+    // Shelf as one pool. lifecycleOf reads this first.
+    dropPlacement: api.dropPlacement || null,
+    // In the last live Drop's pool (backend lib/dropPlacement.ts, the
+    // Overview's Post-Drop Listings rule): the "From last Drop" filter.
+    fromLastDrop: !!api.fromLastDrop,
     isFree:      api.price === 0 && !isDraft,
     photos:      Array.isArray(api.photos) ? api.photos.filter(Boolean) : [],
     description: api.description || "",
@@ -3443,7 +3188,11 @@ function ChipScrollRow({ scroll, selectedKey, ariaLabel, children }) {
     if (!el || !scroll) return;
     const chip = el.querySelector('[aria-pressed="true"]');
     if (!chip) return;
-    const target = chip.offsetLeft - (el.clientWidth - chip.offsetWidth) / 2;
+    // From the boxes on screen, not offsetLeft: the chip's offsetParent is its
+    // own positioned wrapper (FilterTag), so offsetLeft was ~0 and a chip
+    // further along (See all → "Live in Drop") stayed off the edge.
+    const rowBox = el.getBoundingClientRect(), chipBox = chip.getBoundingClientRect();
+    const target = el.scrollLeft + (chipBox.left - rowBox.left) - (el.clientWidth - chipBox.width) / 2;
     const reduce = typeof window !== "undefined" && window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     el.scrollTo({ left: Math.max(0, target), behavior: instant || reduce ? "auto" : "smooth" });
   }, [scroll, selectedKey]);
@@ -3467,7 +3216,8 @@ function ChipScrollRow({ scroll, selectedKey, ariaLabel, children }) {
 // initialFilter / highlightItemId: where a link landed (a bell entry, an old
 // Orders link, an Overview shortcut). The root remounts this view for each
 // such link, so they're only read once.
-const MY_ITEMS_FILTERS = new Set(["all", "draft", "queued", "live", "shelf", "pickups", "action", "sold"]);
+// lastdrop: "From last Drop", the Overview's Post-Drop Listings "See all".
+const MY_ITEMS_FILTERS = new Set(["all", "draft", "queued", "live", "shelf", "pickups", "action", "sold", "lastdrop"]);
 // Older addresses and links: filter=offers was "Offers to review".
 const MY_ITEMS_FILTER_ALIASES = { offers: "action" };
 function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefresh = null, sellerItemsLoading, accessToken, onOpenThread = null, initialFilter = null, initialPickupWhen = null, initialSearch = null, highlightItemId = null }) {
@@ -3483,11 +3233,14 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
   const dropIsLive = dropPhase === "live" || dropPhase === "closing";
   const isClosing  = dropPhase === "closing";
   // The Drop sign: its face from this view's phase (the one the item
-  // lifecycles and filters use), plus "after" from the close until the end of
-  // the Monday after; its times from the Drop record (useDropSchedule,
-  // Toronto), like the buyer's sign. Seconds to whichever moment it counts to.
+  // lifecycles and filters use), plus "after" in the shared after window
+  // (lib/dropCycle afterDropDisplay: Sunday 7:00 PM to Monday 6:00 PM
+  // Toronto, as the Overview); its times from the Drop record
+  // (useDropSchedule, Toronto), like the buyer's sign. Seconds to whichever
+  // moment it counts to.
   const schedule = useDropSchedule();
-  const signFace = signState(dropPhase, hoursSinceLastDropClose(now));
+  const afterWindow = !!afterDropDisplay(now);
+  const signFace = signState(dropPhase, afterWindow);
   const signTarget = signFace === "live" || signFace === "closing" ? schedule.closesAt : schedule.opensAt;
   const signSec = schedule.ready ? Math.max(0, Math.floor((signTarget.getTime() - schedule.now.getTime()) / 1000)) : null;
   const signTimes = {
@@ -3617,6 +3370,15 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
     // EditItemView applies the same rule.
     // Marked sold elsewhere: done, whatever else the item says.
     if (item.soldElsewhere) return "sold";
+    // The backend's answer when there is one (lib/dropPlacement.ts), so My
+    // items, its filters and sign agree with the Overview. A sale in flight
+    // shows on top of wherever the item sits.
+    const place = item.dropPlacement;
+    if (place && place !== "off") {
+      if (place === "draft") return "draft";
+      if (isPickupPending(item)) return "claimed";
+      return place; // "live" | "queued" | "shelf"
+    }
     if (item.status === "draft" && item.isQueued) {
       return dropIsLive ? "live" : "queued";
     }
@@ -3671,8 +3433,12 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
   // Needs your action; Sold (only when there is one) comes last. The ids are
   // the addresses (?filter=…), unchanged, so old links and bell entries land
   // on the same filters.
+  // From last Drop: what was in the last live Drop's pool (fromLastDrop, the
+  // backend's rule for the Overview's Post-Drop Listings). Offered in the
+  // after window, or when a link opened it. Completed sales are in History.
   const allFilters = [
     { id: "all",     label: "All" },
+    { id: "lastdrop", label: "From last Drop" },
     { id: "action",  label: "Needs your action" },
     { id: "live",    label: "Live in Drop" },
     { id: "shelf",   label: "On the Shelf" },
@@ -3680,7 +3446,7 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
     { id: "pickups", label: "Awaiting pickup" },
     { id: "draft",   label: "Drafts" },
     { id: "sold",    label: "Sold" },
-  ].filter(f => (f.id !== "live" || dropIsLive) && (f.id !== "sold" || items.some(i => lifecycleOf(i) === "sold")));
+  ].filter(f => (f.id !== "live" || dropIsLive) && (f.id !== "sold" || items.some(i => lifecycleOf(i) === "sold")) && (f.id !== "lastdrop" || afterWindow || filter === "lastdrop"));
 
   const counts = {
     // All is what's still for sale or in progress: items sold elsewhere are
@@ -3695,6 +3461,7 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
     // the claims waiting on the seller.)
     pickups: myItemsClaimedCount,
     action:  actionItems.length,
+    lastdrop: items.filter(i => i.fromLastDrop).length,
   };
   const pickupCounts = {
     all:      pickupItems.length,
@@ -3705,6 +3472,7 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
   const statusFiltered = filter === "all" ? items.filter(i => lifecycleOf(i) !== "sold")
     : filter === "action" ? actionItems
     : filter === "pickups" ? (pickupWhenFilter === "all" ? pickupItems : pickupItems.filter(i => pickupWhenOf(i) === pickupWhenFilter))
+    : filter === "lastdrop" ? items.filter(i => i.fromLastDrop)
     : items.filter(i => lifecycleOf(i) === filter);
   const filtered = searchQ ? statusFiltered.filter(i => String(i.t || i.title || "").toLowerCase().includes(searchQ)) : statusFiltered;
   // What an empty list says, per filter.
@@ -3716,6 +3484,8 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
       ? (pickupWhenFilter === "today" ? ["Nothing to hand over today", "Pickups with a saved or suggested time for today show here."]
         : pickupWhenFilter === "upcoming" ? ["Nothing coming up", "Pickups with a saved or suggested time after today show here."]
         : ["Nothing awaiting pickup", "When you accept a claim, the item waits here until it's picked up."])
+      : filter === "lastdrop"
+        ? ["Nothing from the last Drop", "Items that were in the last live Drop, from the Drop and the Shelf, show here. Completed sales are in History."]
       : ["Nothing here yet", "Items with this status will appear here."];
 
   // --------- Row actions ---------
@@ -3964,6 +3734,51 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
   // Claimed items are pickup cards (PickupCard). Every action on one asks
   // first: Mark picked up, Mark as no-show and Release item (PickupConfirmDialog).
   const [pendingPickup, setPendingPickup] = useState(null);
+
+  // The list's order (client feedback; components/inventory/claimOrder.ts):
+  // items with an active claim first, most urgent first (needs your action,
+  // pickup today or overdue, pickup pending, waiting for the buyer), then the
+  // rest in their order. The same test the cards use (OfferCard, PickupCard
+  // below). A pickup's day: the saved time when there is one, else the
+  // buyer's suggestion, on the page's clock.
+  const pickupDayOf = (i) => {
+    const saved = savedPickups ? savedPickupAt(savedPickups.get(i.activeClaimId) ?? null) : null;
+    if (saved) return sameTorontoDay(saved, now) ? "today" : saved < now ? "past" : "upcoming";
+    return pickupWhenOf(i);
+  };
+  const urgencyOf = (i) => {
+    const lc = lifecycleOf(i);
+    if (lc === "claimed" && i.activeClaimId) {
+      const day = pickupDayOf(i);
+      return day === "today" || day === "past" ? CLAIM_URGENCY.pickupToday : CLAIM_URGENCY.pickupPending;
+    }
+    if ((lc === "shelf" || lc === "live") && hasOffers(i)) return needsSeller(i) ? CLAIM_URGENCY.action : CLAIM_URGENCY.waitingForBuyer;
+    return null;
+  };
+  const desiredOrder = orderByUrgency(filtered, urgencyOf);
+  // No jumping while the seller is mid-action: with the pointer or focus in
+  // the list, a dialog open or a request on its way, the order they're
+  // looking at stays (holdOrder), whatever the shared claim sync brings in;
+  // the new order applies once they're done.
+  const listRef = useRef(null);
+  const [listFocus, setListFocus] = useState(false);
+  const [listPointer, setListPointer] = useState(false);
+  // A focused button that goes away (an accepted offer becoming a pickup
+  // card) fires no blur: let go once focus is no longer in the list.
+  useEffect(() => {
+    if (!listFocus) return;
+    const t = setInterval(() => { const el = listRef.current; if (!el || !el.contains(document.activeElement)) setListFocus(false); }, 400);
+    return () => clearInterval(t);
+  }, [listFocus]);
+  const holding = listFocus || listPointer || !!offerBusyId || !!pickupBusyId || !!pendingDecline || !!pendingWithdraw || !!pendingPickup || !!confirmSoldElsewhere;
+  const [heldOrder, setHeldOrder] = useState(null);
+  const desiredIds = desiredOrder.map(i => i.id);
+  // Adjusted during render, React's pattern for state that follows other state.
+  if (holding && heldOrder === null) setHeldOrder(desiredIds);
+  if (!holding && heldOrder !== null) setHeldOrder(null);
+  const byId = new Map(filtered.map(i => [i.id, i]));
+  const shownItems = holding && heldOrder ? holdOrder(heldOrder, desiredIds).map(id => byId.get(id)).filter(Boolean) : desiredOrder;
+
   function pickupCardActions(item) {
     return pickupMenuActions({
       onMessage: item.activeClaimConversationId && onOpenThread ? () => onOpenThread(item.activeClaimConversationId) : null,
@@ -4205,8 +4020,15 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
           (and, for a claimed item, Mark as picked up) | price over the ⋯ menu.
           No column header and no Category / Status columns. Full width, with
           larger sizes from 640px up (RS below). */}
-      <div style={{ display: "flex", flexDirection: "column", gap: width >= 640 ? 12 : 10 }}>
-        {filtered.map(item => (
+      <div
+        ref={listRef}
+        onFocus={() => setListFocus(true)}
+        onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setListFocus(false); }}
+        onPointerEnter={(e) => { if (e.pointerType === "mouse") setListPointer(true); }}
+        onPointerLeave={() => setListPointer(false)}
+        style={{ display: "flex", flexDirection: "column", gap: width >= 640 ? 12 : 10 }}
+      >
+        {shownItems.map(item => (
           <div key={item.id} id={"item-card-" + item.id} style={{ borderRadius: 18, transition: "box-shadow 300ms", boxShadow: highlightId === item.id ? "0 0 0 3px " + C.amber + ", 0 8px 24px " + C.amber + "33" : "none" }}>
           {(() => {
           const lc = lifecycleOf(item);
@@ -4748,9 +4570,12 @@ function offerCardContent(c, listed) {
   const ago = agoText(lastSetAt(c));
   const sent = ago ? ", sent " + ago : "";
   const prev = (by) => { for (let i = hist.length - 2; i >= 0; i--) if (hist[i].by === by && hist[i].amount != null) return hist[i].amount; return null; };
-  const turn = c.sellerCountered ? who + " accepts, counters or declines"
-    : c.amount >= listed ? "You accept or decline" : "You accept, counter or decline";
-  const steps = [...historySteps(hist, who, listed), { label: turn, state: "current" }, { label: "Arrange pickup", state: "todo" }];
+  // Short labels, so the steps fit on one line (the status line says the rest).
+  const turn = c.sellerCountered ? who + " decides" : "Your decision";
+  const done = historySteps(hist, who, listed);
+  // After a back-and-forth (three steps already) the last "Pickup" step goes,
+  // so the row still fits on one line.
+  const steps = [...done, { label: turn, state: "current" }, ...(done.length < 3 ? [{ label: "Pickup", state: "todo" }] : [])];
   const byPhase = {
     offer:   { status: "Offer from " + who,  line: "$" + (listed - c.amount) + " under your asking price" + sent, label: who + "’s offer:" },
     full:    { status: "Claim from " + who,  line: "Full asking price" + sent, label: who + "’s claim:", note: "Full price" },
@@ -4877,19 +4702,19 @@ function OfferCard({ item, busyId = null, onOpen = null, menuActions = [], onAcc
           {photo ? <img src={photo} alt=""/> : <span>{item.e}</span>}
         </button>
         <div className="dy-cc-info">
-          <button type="button" onClick={() => onOpen && onOpen(item)} className="dy-cc-title dy-row-name">{item.t}</button>
-          <p className="dy-cc-meta">
-            <span>
-              <UserAvatar avatar={primary.buyerAvatar} name={primary.buyer} size={24} decorative initialsBg={avatarBg(primary.buyer)} fontFamily={F.head} fontSize={9}/>
-              <span style={{ overflowWrap: "anywhere" }}>{(view.phase === "full" ? "Claim from " : "Offer from ") + primary.buyer}</span>
+          <button type="button" onClick={() => onOpen && onOpen(item)} title={item.t} className="dy-cc-title dy-row-name">{item.t}</button>
+          <p className="dy-cc-meta dy-cc-meta--chips">
+            <span title={(view.phase === "full" ? "Claim from " : "Offer from ") + primary.buyer}>
+              <UserAvatar avatar={primary.buyerAvatar} name={primary.buyer} size={22} decorative initialsBg={avatarBg(primary.buyer)} fontFamily={F.head} fontSize={9}/>
+              <span className="dy-cc-ell">{(view.phase === "full" ? "Claim from " : "Offer from ") + primary.buyer}</span>
             </span>
+            {others.length > 0 && (
+              <button type="button" onClick={() => setExpanded(x => !x)} aria-expanded={expanded} aria-controls={listId} className="dy-cc-more-btn">
+                {expanded ? "Hide other offers" : "+" + others.length + " more offer" + (others.length === 1 ? "" : "s")}
+                <ChevronDown size={14} aria-hidden="true"/>
+              </button>
+            )}
           </p>
-          {others.length > 0 && (
-            <button type="button" onClick={() => setExpanded(x => !x)} aria-expanded={expanded} aria-controls={listId} className="dy-cc-more-btn">
-              {expanded ? "Hide other offers" : "+" + others.length + " more offer" + (others.length === 1 ? "" : "s")}
-              <ChevronDown size={15} aria-hidden="true"/>
-            </button>
-          )}
         </div>
         <div className="dy-cc-tagcell">
           <PriceTag amount={moneyText(primary.amount)} amountLabel={view.label} strike={view.strike} note={view.note || null}/>
@@ -4897,7 +4722,7 @@ function OfferCard({ item, busyId = null, onOpen = null, menuActions = [], onAcc
         <span className="dy-cc-divider" aria-hidden="true"/>
         <div className="dy-cc-actions">
           {actionsFor(primary, false)}
-          <ItemActionsMenu itemName={item.t} actions={menu} size={48}/>
+          <ItemActionsMenu itemName={item.t} actions={menu} size={40}/>
         </div>
       </div>
       {others.length > 0 && (
@@ -4931,6 +4756,12 @@ function OfferCard({ item, busyId = null, onOpen = null, menuActions = [], onAcc
 // (asks first) · ⋯ (pickupMenuActions: Message buyer, View details, Mark as
 // no-show, Release item, Mark as sold elsewhere; the risky ones ask first).
 // How the buyer pays: the claim's choice, else the listing's.
+// The short form on the card's one line ("Sold to Anthony R. · pays in cash");
+// the full sentence is its tooltip.
+function pickupPaymentShort(claimMethod, itemMethod) {
+  const m = String(claimMethod || itemMethod || "").toUpperCase();
+  return m === "CASH" ? "pays in cash" : m === "ETRANSFER" ? "pays by e-Transfer" : "pays cash or e-Transfer";
+}
 function pickupPaymentText(who, claimMethod, itemMethod) {
   const m = String(claimMethod || itemMethod || "").toUpperCase();
   if (m === "CASH") return who + " pays you at pickup, in cash";
@@ -4985,34 +4816,36 @@ function PickupCard({ item, buyer, buyerAvatar = null, price, listed = null, pic
         )}
         <div className="dy-cc-info">
           {onOpen
-            ? <button type="button" onClick={onOpen} className="dy-cc-title dy-row-name">{item.t}</button>
-            : <p className="dy-cc-title" style={{ cursor: "default" }}>{item.t}</p>}
-          <p className="dy-cc-meta">
+            ? <button type="button" onClick={onOpen} title={item.t} className="dy-cc-title dy-row-name">{item.t}</button>
+            : <p className="dy-cc-title" title={item.t} style={{ cursor: "default" }}>{item.t}</p>}
+          {/* One line: who bought it and how they pay (the full sentence in
+              the tooltip and for screen readers). */}
+          <p className="dy-cc-meta" title={"Sold to " + buyer + (price > 0 ? ". " + pickupPaymentText(who, paymentMethod, item.raw?.paymentMethod) + "." : "")}>
             <span>
               {buyerAvatar
-                ? <UserAvatar avatar={buyerAvatar} name={buyer} size={24} decorative initialsBg={avatarBg(buyer)} fontFamily={F.head} fontSize={9}/>
-                : <User size={17} strokeWidth={2.2} aria-hidden="true"/>}
-              <span style={{ overflowWrap: "anywhere" }}>{"Sold to " + buyer}</span>
+                ? <UserAvatar avatar={buyerAvatar} name={buyer} size={22} decorative initialsBg={avatarBg(buyer)} fontFamily={F.head} fontSize={9}/>
+                : <User size={16} strokeWidth={2.2} aria-hidden="true"/>}
+              <span className="dy-cc-ell">
+                {"Sold to " + buyer}
+                {price > 0 && <><span aria-hidden="true">{" · " + pickupPaymentShort(paymentMethod, item.raw?.paymentMethod)}</span><span className="dy-cc-sr">{". " + pickupPaymentText(who, paymentMethod, item.raw?.paymentMethod)}</span></>}
+              </span>
             </span>
-            {waiting > 0 && (
-              <span className="dy-cc-chip" title="If this sale falls through, their offers become active again and you choose">
-                {waiting === 1 ? "1 on the waitlist" : waiting + " on the waitlist"}
-              </span>
-            )}
           </p>
-          {price > 0 && (
-            <p className="dy-cc-meta dy-cc-meta--small">
-              <span><Banknote size={16} strokeWidth={2.1} aria-hidden="true"/> {pickupPaymentText(who, paymentMethod, item.raw?.paymentMethod)}</span>
-            </p>
-          )}
-          {pickup && (
-            <p className="dy-cc-meta dy-cc-meta--small">
-              <span>
-                <CalendarClock size={16} strokeWidth={2.1} aria-hidden="true"/>
-                {/* The time stays on one line; the label wraps before it. */}
-                <span>{pickup.label}<span style={{ whiteSpace: "nowrap" }}>{pickup.time}</span></span>
-              </span>
-              {pickup.today && <span className="dy-cc-chip dy-cc-chip--today">Today</span>}
+          {/* One line: the pickup time, Today, the waitlist. */}
+          {(pickup || waiting > 0) && (
+            <p className="dy-cc-meta dy-cc-meta--small dy-cc-meta--chips">
+              {pickup && (
+                <span title={pickup.label + pickup.time}>
+                  <CalendarClock size={15} strokeWidth={2.1} aria-hidden="true"/>
+                  <span className="dy-cc-ell">{pickup.label + pickup.time}</span>
+                </span>
+              )}
+              {pickup && pickup.today && <span className="dy-cc-chip dy-cc-chip--today">Today</span>}
+              {waiting > 0 && (
+                <span className="dy-cc-chip" title="If this sale falls through, their offers become active again and you choose">
+                  {waiting === 1 ? "1 on the waitlist" : waiting + " on the waitlist"}
+                </span>
+              )}
             </p>
           )}
         </div>
@@ -5027,7 +4860,7 @@ function PickupCard({ item, buyer, buyerAvatar = null, price, listed = null, pic
           <button type="button" onClick={onPickup} disabled={busy} aria-label={"Mark picked up: " + item.t} className="dy-cc-btn dy-cc-btn--dark">
             <Check size={17} strokeWidth={2.8} aria-hidden="true"/> {busy ? "Saving…" : "Mark picked up"}
           </button>
-          <ItemActionsMenu itemName={item.t} actions={actions} size={48}/>
+          <ItemActionsMenu itemName={item.t} actions={actions} size={40}/>
         </div>
       </div>
     </ClaimCardFrame>
@@ -6239,7 +6072,7 @@ function SellerMessagesView({ user = null, accessToken = null, convList: convLis
         <div key={i} style={{ display: "flex", justifyContent: "flex-end", marginBottom: 10 }}>
           <div style={{ maxWidth: "72%" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 5, marginBottom: 4, justifyContent: "flex-end", marginRight: 2 }}>
-              <Sparkles size={10} style={{ color: C.ai }}/>
+              <Lightbulb size={10} style={{ color: C.ai }}/>
               <span style={{ fontFamily: F.head, fontSize: 10, fontWeight: 800, color: C.ai, letterSpacing: "0.05em" }}>AI AGENT (YOU)</span>
             </div>
             <div style={{ padding: "10px 14px", borderRadius: 16, borderBottomRightRadius: 4, background: C.aiMist, color: C.ink, border: "1px solid " + C.ai + "25", fontFamily: F.body, fontSize: 14, fontWeight: 500, lineHeight: 1.5, overflowWrap: "anywhere" }}>{m.text}</div>
@@ -6643,7 +6476,7 @@ function SellerMessagesView({ user = null, accessToken = null, convList: convLis
               )}
               {!usingBackend && (
                 <button title="Let AI respond" disabled style={{ width: isMobile ? 38 : 42, height: isMobile ? 38 : 42, borderRadius: "50%", border: "1.5px solid " + C.ai + "30", background: C.aiMist, cursor: "not-allowed", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, opacity: 0.5 }}>
-                  <Sparkles size={isMobile ? 14 : 16} style={{ color: C.ai }}/>
+                  <Lightbulb size={isMobile ? 14 : 16} style={{ color: C.ai }}/>
                 </button>
               )}
               <button onClick={handleSend} disabled={sending || attachBusy || (!draft.trim() && !pendingAttachment)} aria-label="Send message" style={{ width: 44, height: 44, flexShrink: 0, borderRadius: "50%", border: "none", background: C.green, color: "#fff", cursor: (sending || attachBusy || (!draft.trim() && !pendingAttachment)) ? "not-allowed" : "pointer", display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 2px 0 " + C.greenDeep, flexShrink: 0, opacity: (sending || attachBusy || (!draft.trim() && !pendingAttachment)) ? 0.5 : 1 }}>
@@ -6923,7 +6756,8 @@ function SellerHistoryView({ embedded = false, accessToken = null }) {
   // Only sales the buyer rated: an unrated sale has rating 0 and would drag
   // the average down (5 + 4 + unrated is 4.5, not 3.0).
   const avgRating = averageRating(transactions);
-  const co2Kg = Math.round(totalItems * 2.5);
+  // lib/impact.ts: the same estimate as the Overview's AFTER snapshot.
+  const co2Kg = co2KgEstimate(totalItems);
 
   const grouped = {};
   newestFirst(transactions).forEach(t => {
@@ -7082,11 +6916,15 @@ function ItemDetailView({ item, onBack, onEdit, accessToken: _accessToken }) {
   const hasPhotos = photos.length > 0;
   const hero = hasPhotos ? photos[Math.min(active, photos.length - 1)] : null;
 
-  // Lifecycle pill — mirrors MyItemsView's logic (a pending sale first).
-  const dropIsLive = false;
+  // Lifecycle pill — mirrors MyItemsView's logic (a pending sale first), and
+  // reads the backend's placement the same way (lib/dropPlacement.ts). Without
+  // one (an older response) it falls back to the stored placement.
+  const dropIsLive = item.dropPlacement === "live";
   const salePending = isPickupPending(item);
   const lifecycle =
     salePending ? "claimed" :
+    item.dropPlacement === "draft" ? "draft" :
+    item.dropPlacement === "live" || item.dropPlacement === "queued" || item.dropPlacement === "shelf" ? item.dropPlacement :
     item.status === "draft" ? "draft" :
     item.publishedTo === "drop"  && !dropIsLive ? "queued" :
     item.publishedTo === "drop"  &&  dropIsLive ? "live"   :
@@ -8144,7 +7982,7 @@ function AIListingEditModal({ item, onClose, onSave, aiSettings = {} }) {
         {/* Header */}
         <div style={{ ...dialogHead(0), padding: "16px 22px", borderBottom: "1px solid " + C.fawn, display: "flex", alignItems: "center", justifyContent: "space-between", background: "linear-gradient(135deg, " + C.aiMist + ", " + C.paper + ")" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <Sparkles size={16} style={{ color: C.ai }}/>
+            <Lightbulb size={16} style={{ color: C.ai }}/>
             <span style={{ fontFamily: F.head, fontSize: 11, fontWeight: 800, color: C.ai, letterSpacing: "0.14em", textTransform: "uppercase" }}>Edit AI listing</span>
           </div>
           <button onClick={onClose} style={{ border: "none", background: C.sand, width: 32, height: 32, borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
@@ -8247,7 +8085,7 @@ function AIListingPreviewModal({ item, onClose, onApprove, onEdit, isApproved, a
         {/* Header */}
         <div style={{ ...dialogHead(0), padding: "16px 22px", borderBottom: "1px solid " + C.fawn, display: "flex", alignItems: "center", justifyContent: "space-between", background: "linear-gradient(135deg, " + C.aiMist + ", " + C.paper + ")" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <Sparkles size={16} style={{ color: C.ai }}/>
+            <Lightbulb size={16} style={{ color: C.ai }}/>
             <span style={{ fontFamily: F.head, fontSize: 11, fontWeight: 800, color: C.ai, letterSpacing: "0.14em", textTransform: "uppercase" }}>AI-drafted preview</span>
           </div>
           <button onClick={onClose} style={{ border: "none", background: C.sand, width: 32, height: 32, borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
@@ -8263,7 +8101,7 @@ function AIListingPreviewModal({ item, onClose, onApprove, onEdit, isApproved, a
               <Camera size={10} strokeWidth={2.2}/> 1 / {item.photos || 3}
             </span>
             <span style={{ position: "absolute", top: 10, right: 10, display: "inline-flex", alignItems: "center", gap: 4, padding: "4px 10px", borderRadius: 999, background: "rgba(255,255,255,0.92)", color: C.ai, fontFamily: F.head, fontSize: 10, fontWeight: 900, letterSpacing: "0.05em", backdropFilter: "blur(3px)", boxShadow: "0 2px 8px rgba(31,29,25,0.08)" }}>
-              <Sparkles size={10} strokeWidth={2.4}/> AI-DRAFTED
+              <Lightbulb size={10} strokeWidth={2.4}/> AI-DRAFTED
             </span>
           </div>
 
@@ -8276,7 +8114,7 @@ function AIListingPreviewModal({ item, onClose, onApprove, onEdit, isApproved, a
 
           {/* AI authorship context strip */}
           <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderRadius: 12, background: "linear-gradient(135deg, " + C.aiMist + ", " + C.paper + ")", border: "1px dashed " + C.ai + "35", marginBottom: 18 }}>
-            <Sparkles size={13} style={{ color: C.ai, flexShrink: 0 }}/>
+            <Lightbulb size={13} style={{ color: C.ai, flexShrink: 0 }}/>
             <p style={{ fontFamily: F.body, fontSize: 11, fontWeight: 600, color: C.mink, flex: 1, lineHeight: 1.5 }}>
               <b style={{ color: C.ai }}>Generated by AI in 4 seconds.</b> Title, description, price suggestion, category, and Q&A drafted from your photos. Review each section below — edit anything that isn\'t right.
             </p>
@@ -8305,7 +8143,7 @@ function AIListingPreviewModal({ item, onClose, onApprove, onEdit, isApproved, a
               </div>
               {item.aiPrice && String(item.aiPrice) === String(item.price) ? (
                 <p style={{ fontFamily: F.body, fontSize: 11, fontWeight: 600, color: C.ai, marginTop: 3, display: "flex", alignItems: "center", gap: 4, justifyContent: "flex-end" }}>
-                  <Sparkles size={11}/> AI suggested
+                  <Lightbulb size={11}/> AI suggested
                 </p>
               ) : item.aiPrice && (
                 <p style={{ fontFamily: F.body, fontSize: 11, fontWeight: 600, color: C.mink, marginTop: 3, justifyContent: "flex-end", display: "flex" }}>
@@ -8373,7 +8211,7 @@ function AIListingPreviewModal({ item, onClose, onApprove, onEdit, isApproved, a
                 ))}
               </div>
               <div style={{ marginTop: 14, padding: "12px 14px", borderRadius: 12, background: C.aiMist + "70", border: "1px dashed " + C.ai + "35", display: "flex", alignItems: "flex-start", gap: 9 }}>
-                <Sparkles size={13} style={{ color: C.ai, flexShrink: 0, marginTop: 1 }}/>
+                <Lightbulb size={13} style={{ color: C.ai, flexShrink: 0, marginTop: 1 }}/>
                 <div style={{ flex: 1 }}>
                   <p style={{ fontFamily: F.head, fontSize: 11, fontWeight: 800, color: C.ai, marginBottom: 3, letterSpacing: "0.04em" }}>For any other questions</p>
                   <p style={{ fontFamily: F.body, fontSize: 11, fontWeight: 500, color: C.mink, lineHeight: 1.5 }}>Your AI agent responds in real time using your item details and your chosen tone. Questions about <b style={{ color: C.ink }}>offers below ${item.floor}</b>, sensitive info, or anything uncertain will be sent to you for review.</p>
@@ -8482,7 +8320,7 @@ function AIPhotoFlow({ onDone, onBack, aiSettings = {} }) {
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 22 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
           <div style={{ width: 44, height: 44, borderRadius: 14, background: "linear-gradient(135deg, " + C.ai + ", #6D28D9)", display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 3px 12px " + C.ai + "35" }}>
-            <Sparkles size={20} style={{ color: "#fff" }}/>
+            <Lightbulb size={20} style={{ color: "#fff" }}/>
           </div>
           <div>
             <p style={{ fontFamily: F.head, fontSize: 11, fontWeight: 800, color: C.ai, letterSpacing: "0.14em", textTransform: "uppercase" }}>Sell with AI</p>
@@ -8513,7 +8351,7 @@ function AIPhotoFlow({ onDone, onBack, aiSettings = {} }) {
               <ArrowLeft size={14}/> Back
             </button>
             <button onClick={() => setPhase("clustering")} className="cta-primary" style={{ display: "flex", alignItems: "center", gap: 8, padding: "12px 24px", borderRadius: 999, border: "none", cursor: "pointer", fontSize: 13, fontWeight: 800, background: "linear-gradient(135deg, " + C.ai + ", #6D28D9)", color: "#fff", fontFamily: F.head, boxShadow: "0 2px 0 #5B21B6" }}>
-              <Sparkles size={14}/> Use demo photos
+              <Camera size={14}/> Use demo photos
             </button>
           </div>
         </div>
@@ -8523,7 +8361,7 @@ function AIPhotoFlow({ onDone, onBack, aiSettings = {} }) {
       {phase === "clustering" && (
         <div>
           <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 16px", borderRadius: 14, background: "linear-gradient(135deg, " + C.aiMist + ", " + C.paper + ")", border: "1px solid " + C.ai + "25", marginBottom: 18 }}>
-            <Sparkles size={16} style={{ color: C.ai, flexShrink: 0 }}/>
+            <Lightbulb size={16} style={{ color: C.ai, flexShrink: 0 }}/>
             <p style={{ fontFamily: F.body, fontSize: 13, fontWeight: 600, color: C.mink, flex: 1 }}>
               <b style={{ color: C.ai }}>Detected {aiItems.length} items from 18 photos.</b> Review each grouping — split if two items got merged, or preview what we\'ll write before generating.
             </p>
@@ -8542,7 +8380,7 @@ function AIPhotoFlow({ onDone, onBack, aiSettings = {} }) {
                     <div style={{ display: "flex", alignItems: "center", gap: 7, marginBottom: 6, flexWrap: "wrap" }}>
                       <p style={{ fontFamily: F.head, fontSize: 13, fontWeight: 800, color: C.ink, letterSpacing: "-0.005em" }}>{it.t}</p>
                       <span style={{ fontFamily: F.head, fontSize: 9, fontWeight: 800, padding: "2px 7px", borderRadius: 999, background: C.aiMist, color: C.ai, letterSpacing: "0.05em", display: "inline-flex", alignItems: "center", gap: 3 }}>
-                        <Sparkles size={8}/> AI-DETECTED
+                        <Lightbulb size={8}/> AI-DETECTED
                       </span>
                     </div>
                     {/* Thumbnail strip — placeholders since we don\'t have real photos, but designed for real ones */}
@@ -8578,7 +8416,7 @@ function AIPhotoFlow({ onDone, onBack, aiSettings = {} }) {
               <ArrowLeft size={13}/> Re-upload
             </button>
             <button onClick={() => { setPhase("processing"); setPIdx(0); }} className="cta-primary" style={{ display: "flex", alignItems: "center", gap: 8, padding: "12px 24px", borderRadius: 999, border: "none", cursor: "pointer", fontSize: 13, fontWeight: 800, background: "linear-gradient(135deg, " + C.ai + ", #6D28D9)", color: "#fff", fontFamily: F.head, boxShadow: "0 2px 0 #5B21B6" }}>
-              <Sparkles size={14}/> Generate {aiItems.length} listings <ArrowRight size={14}/>
+              <Lightbulb size={14}/> Generate {aiItems.length} listings <ArrowRight size={14}/>
             </button>
           </div>
         </div>
@@ -8663,7 +8501,7 @@ function AIPhotoFlow({ onDone, onBack, aiSettings = {} }) {
                     {editingPriceId !== it.id && (
                       String(it.price) === String(it.aiPrice) ? (
                         <button onClick={() => beginPriceEdit(it)} style={{ border: "none", background: "none", padding: 0, cursor: "pointer", fontFamily: F.body, fontSize: 10, fontWeight: 600, color: C.ai, display: "flex", alignItems: "center", gap: 3 }}>
-                          <Sparkles size={9}/> AI suggested · tap to adjust
+                          <Lightbulb size={9}/> AI suggested · tap to adjust
                         </button>
                       ) : (
                         <button onClick={() => revertToAiPrice(it.id)} title="Revert to AI suggestion" style={{ border: "none", background: "none", padding: 0, cursor: "pointer", fontFamily: F.body, fontSize: 10, fontWeight: 600, color: C.mink, display: "flex", alignItems: "center", gap: 3 }}>
@@ -8760,7 +8598,7 @@ function AIPhotoFlow({ onDone, onBack, aiSettings = {} }) {
               boxShadow: approvedIds.size === 0 ? "none" : "0 2px 0 " + C.greenDeep,
               display: "flex", alignItems: "center", gap: 7,
             }}>
-              <Sparkles size={14} strokeWidth={2.4}/>
+              <Lightbulb size={14} strokeWidth={2.4}/>
               {approvedIds.size === 0 ? "Approve to publish" : ("Publish " + approvedIds.size + " listing" + (approvedIds.size === 1 ? "" : "s"))}
             </button>
           </div>
@@ -8996,10 +8834,13 @@ function SubscriptionTab({ user, onSuccess }) {
   }
 
   const freeFeatures = [
-    "Unlimited listings during weekly Drops",
+    // What the app does (no listing cap; pickup time and spot are set in the
+    // chat, PATCH /api/claims/:id/pickup-time and /pickup-spot; reports go to
+    // the admin inbox). There's no block feature, so no "block" here.
+    "Unlimited listings, in the Drop and on the Shelf",
     "Direct messaging with buyers",
-    "Pickup scheduling tools",
-    "DropYard fraud protection",
+    "Agree a pickup time and share your pickup spot in the chat",
+    "Report a problem, reviewed by the DropYard team",
   ];
   const aiFeatures = [
     "Photo-to-listing — AI writes title, description, and price",
@@ -9038,11 +8879,11 @@ function SubscriptionTab({ user, onSuccess }) {
       </div>
 
       {/* AI Seller Agent */}
-      <div style={{ background: "linear-gradient(135deg, #FAF5FF 0%, " + C.paper + " 60%, " + C.amberMist + " 100%)", border: "1px solid " + C.fawn, borderRadius: 16, padding: 24, display: "flex", flexDirection: "column", gap: 14, position: "relative", overflow: "hidden" }}>
+      <div style={{ background: "linear-gradient(135deg, #FBF1DF 0%, " + C.paper + " 60%, " + C.amberMist + " 100%)", border: "1px solid " + C.fawn, borderRadius: 16, padding: 24, display: "flex", flexDirection: "column", gap: 14, position: "relative", overflow: "hidden" }}>
         <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 14 }}>
           <div>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "3px 10px", borderRadius: 999, background: "#EDE9FE", color: "#5B21B6", fontFamily: F.head, fontSize: 10, fontWeight: 800, letterSpacing: "0.14em", textTransform: "uppercase" }}>
-              <Sparkles size={10}/> Coming soon
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "3px 10px", borderRadius: 999, background: "#F6E6C8", color: "#684822", fontFamily: F.head, fontSize: 10, fontWeight: 800, letterSpacing: "0.14em", textTransform: "uppercase" }}>
+              <Clock size={10} aria-hidden="true"/> Coming soon
             </span>
             <h2 style={{ fontFamily: F.head, fontSize: 24, fontWeight: 900, color: C.ink, letterSpacing: "-0.02em", marginTop: 8 }}>AI Seller Agent</h2>
             <p style={{ fontFamily: F.body, fontSize: 13, fontWeight: 500, color: C.mink, lineHeight: 1.5, marginTop: 6, maxWidth: 360 }}>
@@ -9059,8 +8900,8 @@ function SubscriptionTab({ user, onSuccess }) {
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           {aiFeatures.map(f => (
             <div key={f} style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
-              <div style={{ width: 18, height: 18, borderRadius: "50%", background: "#EDE9FE", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, marginTop: 1 }}>
-                <Check size={11} style={{ color: "#5B21B6" }} strokeWidth={3}/>
+              <div style={{ width: 18, height: 18, borderRadius: "50%", background: "#F6E6C8", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, marginTop: 1 }}>
+                <Check size={11} style={{ color: "#684822" }} strokeWidth={3}/>
               </div>
               <span style={{ fontFamily: F.body, fontSize: 13, fontWeight: 500, color: C.ink }}>{f}</span>
             </div>
@@ -9093,7 +8934,7 @@ function SubscriptionTab({ user, onSuccess }) {
                 <button
                   type="submit"
                   disabled={submitting}
-                  style={{ padding: "10px 20px", borderRadius: 999, border: "none", cursor: submitting ? "not-allowed" : "pointer", background: "linear-gradient(135deg, #7C3AED, #6D28D9)", color: "#fff", fontFamily: F.head, fontSize: 13, fontWeight: 800, opacity: submitting ? 0.7 : 1, boxShadow: "0 2px 0 #5B21B6", ...(stackWaitlist ? { width: "100%", minHeight: 44 } : {}) }}
+                  style={{ padding: "10px 20px", borderRadius: 999, border: "none", cursor: submitting ? "not-allowed" : "pointer", background: "#3B2410", color: "#FFE7C2", fontFamily: F.head, fontSize: 13, fontWeight: 800, opacity: submitting ? 0.7 : 1, boxShadow: "0 2px 0 #24160A", ...(stackWaitlist ? { width: "100%", minHeight: 44 } : {}) }}
                 >
                   {submitting ? "Saving..." : "Join waitlist"}
                 </button>
@@ -9139,10 +8980,11 @@ function SettingsView({ user, initialSection = null, onBack = null, backLabel = 
 
   const sections = [
     { id: "account",       label: "Account",       icon: User,       desc: "Name, email, password" },
-    { id: "notifications", label: "Notifications", icon: Bell,       desc: "Email and push" },
+    { id: "notifications", label: "Notifications", icon: Bell,       desc: "Email, text and push" },
     { id: "payments",      label: "Payments",      icon: DollarSign, desc: "How buyers can pay" },
-    { id: "pickup",        label: "Pickup",        icon: MapPin,     desc: "Default address" },
-    { id: "sellWithAi",    label: "Sell with AI",  icon: Sparkles,   desc: "AI agent that negotiates offers — coming soon" },
+    // id stays "pickup": other screens deep-link to it (goToSettings).
+    { id: "pickup",        label: "Address",       icon: MapPin,     desc: "Home and pickup address" },
+    { id: "sellWithAi",    label: "Sell with AI",  icon: Clock,      desc: "AI agent that negotiates offers — coming soon" },
     { id: "subscription",  label: "Subscription",  icon: Award,      desc: "Plan and upgrades" },
   ];
 
@@ -9153,7 +8995,7 @@ function SettingsView({ user, initialSection = null, onBack = null, backLabel = 
     if (id === "account")       return <ProfileTab user={user} onSuccess={setToast}/>;
     if (id === "notifications") return <SettingsNotifications user={user} onSuccess={setToast}/>;
     if (id === "payments")      return <SettingsPayments user={user} onSuccess={setToast}/>;
-    if (id === "pickup")        return <SettingsPickup user={user} onSuccess={setToast}/>;
+    if (id === "pickup")        return <AddressSection user={user} seller={!!user?.sellerOnboardingDone} onSuccess={setToast} frameStyle={{ padding: "20px 22px", borderRadius: 18, border: "1px solid " + C.fawn, background: C.paper }}/>;
     if (id === "sellWithAi")    return <SellWithAITeaser notified={aiNotified} onNotify={handleAINotify}/>;
     if (id === "subscription")  return <SubscriptionTab user={user} onSuccess={setToast}/>;
     return null;
@@ -9181,7 +9023,7 @@ function SettingsView({ user, initialSection = null, onBack = null, backLabel = 
       {/* Page header — hidden on mobile while drilled into a section. */}
       {(!isMobile || !mobileViewingSection) && (
         <div style={{ marginBottom: isMobile ? 2 : 6 }}>
-          <PageHeader icon={Settings} isMobile={isMobile} title="Settings" subtitle="Account, notifications, payments, pickup defaults, and subscription."/>
+          <PageHeader icon={Settings} isMobile={isMobile} title="Settings" subtitle="Account, notifications, payments, address, and subscription."/>
         </div>
       )}
 
@@ -9257,91 +9099,11 @@ function SettingsView({ user, initialSection = null, onBack = null, backLabel = 
 // ─── Settings · Notifications ───
 // Channel × event matrix. Patches /api/auth/me/preferences with a deep-merge
 // payload so single-toggle changes don't blow away the other rows.
-function SettingsNotifications({ user, onSuccess }) {
-  const { refreshUser } = useAuth();
-  const rows = [
-    { id: "claim",    label: "Item claimed",     desc: "When a buyer claims one of your listings" },
-    { id: "offer",    label: "Offer received",   desc: "When a buyer makes or counters an offer" },
-    { id: "question", label: "Question asked",   desc: "Buyer questions on your listings" },
-    { id: "pickup",   label: "Pickup reminders", desc: "Day-before and 2-hour-before reminders" },
-    { id: "weekly",   label: "Weekly summary",   desc: "Sunday digest of views, claims, and revenue" },
-  ];
-  // WhatsApp isn't offered: nothing sends WhatsApp messages. Its saved values
-  // (DEFAULTS below, user.notificationPrefs) are left as they are.
-  const channels = ["email", "push"];
-  // Defaults match the schema's null state — everything on except questions/whatsapp.
-  const DEFAULTS = {
-    claim:    { email: true,  whatsapp: true,  push: true  },
-    offer:    { email: true,  whatsapp: false, push: true  },
-    question: { email: false, whatsapp: false, push: true  },
-    pickup:   { email: true,  whatsapp: true,  push: true  },
-    weekly:   { email: true,  whatsapp: false, push: false },
-  };
-  const [prefs, setPrefs] = useState(() => {
-    const src = (user?.notificationPrefs) || {};
-    const merged = {};
-    for (const r of rows) {
-      merged[r.id] = { ...DEFAULTS[r.id], ...(src[r.id] || {}) };
-    }
-    return merged;
-  });
-  const [busy, setBusy] = useState(null);
-  const [error, setError] = useState("");
-
-  async function toggle(rowId, channel) {
-    const next = { ...prefs, [rowId]: { ...prefs[rowId], [channel]: !prefs[rowId][channel] } };
-    setPrefs(next);
-    setBusy(`${rowId}.${channel}`);
-    try {
-      await apiRequest("/api/auth/me/preferences", {
-        method: "PATCH",
-        body: JSON.stringify({ notificationPrefs: { [rowId]: { [channel]: next[rowId][channel] } } }),
-      });
-      await refreshUser();
-      onSuccess && onSuccess("Notification preferences updated.");
-      setError("");
-    } catch (err) {
-      // Revert on failure.
-      setPrefs(prefs);
-      setError(err instanceof Error ? err.message : "Could not save preferences.");
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  return (
-    <div style={{ padding: "20px 22px", borderRadius: 18, border: "1px solid " + C.fawn, background: C.paper }}>
-      {/* The choices are stored but nothing sends these emails or pushes yet. */}
-      <p style={{ display: "flex", alignItems: "flex-start", gap: 8, padding: "10px 12px", marginBottom: 14, borderRadius: 10, background: C.sand, border: "1px solid " + C.fawn, fontFamily: F.body, fontSize: 12, fontWeight: 500, color: C.mink, lineHeight: 1.5 }}>
-        <Bell size={14} aria-hidden="true" style={{ color: C.greenDeep, flexShrink: 0, marginTop: 2 }}/>
-        Email and push alerts are coming soon; your choices are saved for when they launch.
-      </p>
-      <div aria-hidden="true" style={{ display: "grid", gridTemplateColumns: "1fr 60px 60px", gap: 12, paddingBottom: 12, borderBottom: "1px solid " + C.fawn, marginBottom: 8 }}>
-        <span/>
-        <span style={{ fontFamily: F.head, fontSize: 10, fontWeight: 800, color: C.mink, letterSpacing: "0.12em", textAlign: "center" }}>EMAIL</span>
-        <span style={{ fontFamily: F.head, fontSize: 10, fontWeight: 800, color: C.mink, letterSpacing: "0.12em", textAlign: "center" }}>PUSH</span>
-      </div>
-      {rows.map((r, i) => (
-        <div key={r.id} style={{ display: "grid", gridTemplateColumns: "1fr 60px 60px", gap: 12, alignItems: "center", padding: "12px 0", borderBottom: i === rows.length - 1 ? "none" : "1px solid " + C.fawn }}>
-          <div>
-            <p style={{ fontFamily: F.head, fontSize: 13, fontWeight: 700, color: C.ink }}>{r.label}</p>
-            <p style={{ fontFamily: F.body, fontSize: 11, fontWeight: 500, color: C.mink, marginTop: 2 }}>{r.desc}</p>
-          </div>
-          {channels.map(ch => (
-            <div key={ch} style={{ display: "flex", justifyContent: "center" }}>
-              <Settings_Toggle
-                on={!!prefs[r.id][ch]}
-                onClick={() => toggle(r.id, ch)}
-                label={r.label + (ch === "email" ? ", email" : ", push")}
-                busy={busy === `${r.id}.${ch}`}
-              />
-            </div>
-          ))}
-        </div>
-      ))}
-      {error && <div style={{ marginTop: 12 }}><SF_ErrorBanner message={error}/></div>}
-    </div>
-  );
+// Settings → Notifications: the shared panel (components/settings/
+// NotificationSettings.tsx), the seller's rows. Email / Text / Push per event;
+// text alerts need a verified number (and SMS_ENABLED on the server).
+function SettingsNotifications({ onSuccess }) {
+  return <NotificationSettings side="seller" onSuccess={onSuccess}/>;
 }
 
 // ─── Settings · Payments ───
@@ -9419,97 +9181,6 @@ function SettingsPayments({ user, onSuccess }) {
       </div>
       {error && <div style={{ marginTop: 12 }}><SF_ErrorBanner message={error}/></div>}
     </div>
-  );
-}
-
-// ─── Settings · Pickup ───
-// defaultPickupAddress plus the buyer-facing neighbourhood. The neighbourhood
-// used to be read-only ("contact support to change"), which left anyone who
-// moved within Barrhaven — the most common reason to be selling in the first
-// place — showing buyers the wrong end of town. It's the same validated list
-// as onboarding, so changing it can't produce a name we don't know.
-function SettingsPickup({ user, onSuccess }) {
-  const { refreshUser } = useAuth();
-  const [address, setAddress] = useState(user?.defaultPickupAddress || "");
-  const [neighborhoodId, setNeighborhoodId] = useState(
-    () => findNeighbourhood(user?.neighborhood)?.id ?? ""
-  );
-  const [saving, setSaving] = useState(false);
-  const [savedAt, setSavedAt] = useState(null);
-  const [error, setError] = useState("");
-
-  useEffect(() => { setAddress(user?.defaultPickupAddress || ""); }, [user?.defaultPickupAddress]);
-  useEffect(() => {
-    setNeighborhoodId(findNeighbourhood(user?.neighborhood)?.id ?? "");
-  }, [user?.neighborhood]);
-
-  const savedNeighborhoodId = findNeighbourhood(user?.neighborhood)?.id ?? "";
-  const dirty =
-    address.trim() !== (user?.defaultPickupAddress || "") ||
-    neighborhoodId !== savedNeighborhoodId;
-
-  async function submit(e) {
-    e.preventDefault();
-    setSaving(true); setError("");
-    try {
-      const selected = BARRHAVEN_NEIGHBOURHOODS.find(n => n.id === neighborhoodId);
-      await apiRequest("/api/auth/me/preferences", {
-        method: "PATCH",
-        body: JSON.stringify({
-          defaultPickupAddress: address.trim(),
-          ...(selected ? { neighborhood: selected.name } : {}),
-        }),
-      });
-      await refreshUser();
-      setSavedAt(Date.now());
-      setTimeout(() => setSavedAt(null), 2400);
-      onSuccess && onSuccess("Pickup defaults updated.");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save changes.");
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <form onSubmit={submit} style={{ padding: "20px 22px", borderRadius: 18, border: "1px solid " + C.fawn, background: C.paper, display: "flex", flexDirection: "column", gap: 16 }}>
-      <SF_Field label="Default pickup address" helper="Your pickup address is private and never shown to buyers. You decide if and when to share it.">
-        <SF_Input
-          value={address}
-          onChange={e => setAddress(e.target.value)}
-          placeholder="123 Cresthaven Drive, Barrhaven, ON"
-          disabled={saving}
-        />
-      </SF_Field>
-      <SF_Field label="Buyer-facing neighbourhood" helper="Shown on every listing, and what buyers sort by. Update it if you move within Barrhaven.">
-        <select
-          aria-label="Buyer-facing neighbourhood"
-          value={neighborhoodId}
-          onChange={e => setNeighborhoodId(e.target.value)}
-          disabled={saving}
-          style={{
-            width: "100%", padding: "11px 14px", borderRadius: 12,
-            border: "1.5px solid " + C.fawn, background: C.paper, color: neighborhoodId ? C.ink : C.ash,
-            fontFamily: F.body, fontSize: 14, outline: "none", cursor: saving ? "not-allowed" : "pointer",
-          }}
-        >
-          <option value="">Choose your neighbourhood…</option>
-          {BARRHAVEN_NEIGHBOURHOODS.map(n => (
-            <option key={n.id} value={n.id}>{n.name}</option>
-          ))}
-        </select>
-      </SF_Field>
-      {error && <SF_ErrorBanner message={error}/>}
-      <SF_SaveRow
-        style={{ paddingTop: 12 }}
-        savedLabel={savedAt ? "Changes saved" : null}
-        hint="Per-listing windows can be set when creating each item."
-        blockedHint="Change the address or neighbourhood to save."
-        disabled={!dirty || saving}
-        loading={saving}
-        label="Save changes"
-      />
-    </form>
   );
 }
 
@@ -9807,54 +9478,6 @@ function Field({ label, children }) {
   );
 }
 
-/* Live verdict under the postal-code field. Four states, because "we don't
-   serve you yet" and "that isn't a postal code" need different answers —
-   one is a product boundary, the other is a typo. */
-function ServiceAreaNote({ area, place }) {
-  if (area.status === "partial") {
-    return (
-      <p style={{ fontFamily: F.body, fontSize: 11, color: C.mink, marginTop: 5 }}>
-        We&rsquo;re live in Barrhaven — K2J, plus the K2G and K2R edges.
-      </p>
-    );
-  }
-
-  if (area.status === "invalid") {
-    return (
-      <p style={{ display: "flex", alignItems: "center", gap: 6, fontFamily: F.body, fontSize: 11, color: C.claret, marginTop: 6 }}>
-        <AlertCircle size={13}/> That doesn&rsquo;t look like a postal code. Try K2J 4A8.
-      </p>
-    );
-  }
-
-  if (area.status === "outside") {
-    return (
-      <div style={{ marginTop: 8, padding: "11px 13px", borderRadius: 12, background: C.amberMist, border: "1px solid " + C.amberSoft }}>
-        <p style={{ display: "flex", alignItems: "flex-start", gap: 7, fontFamily: F.head, fontSize: 13, fontWeight: 800, color: C.amberDeep, marginBottom: 4 }}>
-          <MapPin size={14} style={{ marginTop: 1, flexShrink: 0 }}/>
-          DropYard isn&rsquo;t in {place || area.fsa} yet
-        </p>
-        <p style={{ fontFamily: F.body, fontSize: 12, color: C.mink, lineHeight: 1.5 }}>
-          We&rsquo;re Barrhaven-only while the first Drops find their feet. Email{" "}
-          <a href={`mailto:${SUPPORT_EMAIL}?subject=DropYard%20in%20${encodeURIComponent(place || area.fsa || "my area")}`} style={{ color: C.green, fontWeight: 700 }}>
-            {SUPPORT_EMAIL}
-          </a>{" "}
-          and tell us where you are — it genuinely decides where we go next.
-        </p>
-      </div>
-    );
-  }
-
-  return (
-    <p style={{ display: "flex", alignItems: "center", gap: 6, fontFamily: F.body, fontSize: 11, color: C.greenDeep, marginTop: 6, fontWeight: 600 }}>
-      <Check size={13} strokeWidth={3}/>
-      {area.status === "core"
-        ? `${area.fsa} — you're in the Barrhaven Drop.`
-        : `${area.fsa} — Barrhaven edge, you're in.`}
-    </p>
-  );
-}
-
 const fieldInput = {
   width: "100%", padding: "11px 14px",
   borderRadius: 12, border: "1.5px solid " + C.fawn,
@@ -9865,7 +9488,7 @@ const fieldInput = {
 
 // Seller views safe to restore from the URL after a refresh. Excludes the
 // transient flows — edit-item, item-detail, add-manual/chooser/ai, ai-setup,
-// ai-photos, ai-plan — which read in-memory state (`editingItem`, wizard step)
+// ai-photos — which read in-memory state (`editingItem`, wizard step)
 // that doesn't survive a reload. "messages" and "history" are intentionally
 // shared with the buyer tab list so switching roles keeps you on the same tab.
 const SELLER_TABS = new Set([
@@ -9953,12 +9576,24 @@ export default function DropYardSellerDashboard({
   // staring at the previous listing.
   const [listFormNonce, setListFormNonce] = useState(0);
   const [aiSettings, setAiSettings] = useState({});
-  const [aiPlan, setAiPlan] = useState("free");
-  const [aiUsed, setAiUsed] = useState(3);
   const [editingItem, setEditingItem] = useState(null);
   const [aiEntryPoint, setAiEntryPoint] = useState("overview");
   // Which Settings pane to open on. null = default entry point.
-  const [settingsSection, setSettingsSection] = useState(null);
+  // ?tab=settings&section=notifications (the footer link of every alert
+  // email) opens on Notifications, on desktop and drilled in on mobile.
+  const [settingsSection, setSettingsSection] = useState(() => {
+    if (typeof window === "undefined") return null;
+    const params = new URLSearchParams(window.location.search);
+    return params.get("tab") === "settings" && params.get("section") === "notifications" ? "notifications" : null;
+  });
+  // Then drop `section` from the URL, so a refresh doesn't keep it.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has("section")) return;
+    url.searchParams.delete("section");
+    window.history.replaceState(null, "", url.pathname + url.search);
+  }, []);
   // Which view Settings should hand control back to, when Settings was opened
   // from inside another flow rather than from the chrome. null = a normal
   // entry, and Settings shows no return CTA. See goToSettings.
@@ -9980,7 +9615,23 @@ export default function DropYardSellerDashboard({
   // where they were trying to go, then navigate there after success.
   const LISTING_VIEWS = new Set(["add-manual", "add-chooser", "add-ai", "ai-setup", "ai-photos"]);
   const needsSellerOnboarding = !!user && (user.role === "BUYER" || !user.sellerOnboardingDone);
-  const [showOnboarding, setShowOnboarding] = useState(false);
+  // ?onboard=1: a "Become a Seller" link (lib/ctaLinks.ts, or /join after a
+  // seller sign-up) opens the onboarding dialog straight away for someone who
+  // isn't a seller yet; a seller just gets the dashboard. The dashboard mounts
+  // once the user is known (app/buyer/page.tsx), so this reads it at mount.
+  const [showOnboarding, setShowOnboarding] = useState(() =>
+    typeof window !== "undefined"
+    && new URLSearchParams(window.location.search).get("onboard") === "1"
+    && needsSellerOnboarding);
+  // Then drop it from the URL, so a refresh doesn't reopen the dialog.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (!params.has("onboard")) return;
+    params.delete("onboard");
+    const qs = params.toString();
+    window.history.replaceState(null, "", window.location.pathname + (qs ? "?" + qs : ""));
+  }, []);
   const [pendingNav, setPendingNav] = useState(null);
   const safeNav = (target) => {
     // Old Orders destinations (Overview shortcuts and the like).
@@ -10147,9 +9798,8 @@ export default function DropYardSellerDashboard({
             {view === "ai-setup" && <AISetup settings={aiSettings} onSave={setAiSettings} onComplete={() => {setView(aiEntryPoint==="add-manual"?"add-ai":"ai-photos")}} onBack={() => setView(aiEntryPoint==="add-manual"?"add-manual":"overview")} />}
             {view === "ai-photos" && <AIPhotoFlow onDone={() => setView("items")} onBack={() => setView("ai-setup")} aiSettings={aiSettings}/>}
 
-            {view === "ai-plan" && <AIPlanView aiPlan={aiPlan} aiUsed={aiUsed} onUpgrade={() => setAiPlan("pro")} onCancel={() => setAiPlan("free")} onBack={() => setView("overview")} />}
 
-            {!["overview", "items", "claims", "pickups", "messages", "history", "settings", "edit-item", "item-detail", "add-chooser", "add-manual", "add-ai", "ai-setup", "ai-photos", "ai-plan", "orders"].includes(view) && (
+            {!["overview", "items", "claims", "pickups", "messages", "history", "settings", "edit-item", "item-detail", "add-chooser", "add-manual", "add-ai", "ai-setup", "ai-photos", "orders"].includes(view) && (
               <div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100%", color: C.smoke, fontSize: 16, fontFamily: F.body }}>
                 {view.replace(/-/g, " ")} - Coming soon
               </div>

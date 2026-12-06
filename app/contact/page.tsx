@@ -556,8 +556,11 @@ export default function ContactPage() {
         <div className="mx-auto max-w-3xl text-center">
           <div className="mx-auto h-px w-24 bg-gradient-to-r from-transparent via-emerald-300 to-transparent" />
           <p className="mt-6 text-[13px] text-slate-600">
-            <strong className="text-dy-forest">DropYard Inc.</strong> · Barrhaven,
-            Ottawa · Ontario, Canada
+            {/* Phones: the company on its own line, the address under it (the
+                longer name wrapped mid-address and left a "·" hanging). */}
+            <strong className="block text-dy-forest sm:inline">DropYard Marketplace Inc.</strong>
+            <span aria-hidden className="hidden sm:inline"> · </span>
+            Barrhaven, Ottawa · Ontario, Canada
           </p>
           <p className="mt-2 text-[11px] text-slate-500">
             See our{" "}

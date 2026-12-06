@@ -40,7 +40,9 @@ function JoinPageContent() {
       // opens that item instead of a generic feed (BUG-085).
       const itemId = searchParams.get("item");
       const params = new URLSearchParams();
-      if (searchParams.get("as") === "seller") params.set("mode", "seller");
+      // A seller CTA: the seller side, with onboarding open if they aren't
+      // a seller yet (the dashboard ignores onboard=1 for sellers).
+      if (searchParams.get("as") === "seller") { params.set("mode", "seller"); params.set("onboard", "1"); }
       if (itemId) params.set("item", itemId);
       const qs = params.toString();
       return qs ? `/buyer?${qs}` : "/buyer";

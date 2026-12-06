@@ -11,7 +11,7 @@ import {
   MessageSquare,
   Send,
   ArrowUpRight,
-  Sparkles,
+  Megaphone,
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { apiRequest } from "@/lib/api";
@@ -224,7 +224,7 @@ export default function AdminOverviewPage() {
               />
               <QuickAction
                 href="#"
-                icon={<Sparkles size={14} />}
+                icon={<Megaphone size={14} />}
                 label="Send portal announcement"
                 count={undefined}
                 disabled

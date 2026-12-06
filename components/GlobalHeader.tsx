@@ -12,6 +12,7 @@ import { useUnreadSummary } from "@/components/useUnreadSummary";
 import { getDropCycleInfo } from "@/lib/dropCycle";
 import { HOME_NEIGHBOURHOODS, LIVE_NEIGHBOURHOOD, neighbourhoodRequestHref } from "@/lib/homeNeighbourhoods";
 import { useHomepageDropLive } from "@/lib/homepageDropLive";
+import { browseHref } from "@/lib/ctaLinks";
 
 // The header's links. How It Works isn't one of them any more: signed-in
 // visitors reach it from the account menu ("Help & How It Works"), signed-out
@@ -141,6 +142,10 @@ export function GlobalHeader() {
   }, [menuOpen]);
 
   const sellHref = user ? "/buyer?mode=seller" : SELL_HREF;
+  // Browse: Discover for anyone signed in, even someone last on the seller
+  // side (lib/ctaLinks.ts, shared with How it works). A bare /buyer opened
+  // whichever side they used last. aria-current still compares l.href.
+  const hrefOf = (l: (typeof NAV_LINKS)[number]) => (l.href === "/buyer" ? browseHref(user) : l.href);
   const linkClass = "dy-focus rounded text-dy-forest transition-colors hover:text-dy-green-strong";
   const current = (l: (typeof NAV_LINKS)[number]) =>
     pathname === l.href ? "page" as const
@@ -161,7 +166,7 @@ export function GlobalHeader() {
 
         <div className="hidden items-center gap-[clamp(24px,2.6vw,52px)] lg:flex">
           {navLinks.map((l) => (
-            <Link key={l.href} href={l.href} aria-current={current(l)} className={`${linkClass} dy-navlink text-[clamp(15px,1.15vw,22px)] font-medium`}>{l.label}</Link>
+            <Link key={l.href} href={hrefOf(l)} aria-current={current(l)} className={`${linkClass} dy-navlink text-[clamp(15px,1.15vw,22px)] font-medium`}>{l.label}</Link>
           ))}
         </div>
 
@@ -200,7 +205,7 @@ export function GlobalHeader() {
         <div id="dy-mobile-menu" className="dy-rise max-h-[calc(100dvh-80px)] overflow-y-auto border-t border-dy-line bg-white pb-5 lg:hidden">
           <div className="dy-wrap flex flex-col gap-1 pt-3">
             {phoneLinks.map((l) => (
-              <Link key={l.href} href={l.href} onClick={close} aria-current={pathname === l.href ? "page" : undefined} className={`${linkClass} py-3 text-[17px] font-medium aria-[current=page]:text-dy-green-strong`}>{l.label}</Link>
+              <Link key={l.href} href={hrefOf(l)} onClick={close} aria-current={pathname === l.href ? "page" : undefined} className={`${linkClass} py-3 text-[17px] font-medium aria-[current=page]:text-dy-green-strong`}>{l.label}</Link>
             ))}
             <NeighbourhoodSelect className="mt-2" />
             {sessionKnown && !user && (

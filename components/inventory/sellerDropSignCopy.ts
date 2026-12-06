@@ -54,20 +54,16 @@ export interface SignCopy {
   tools: boolean;
 }
 
-/** Hours from Sunday 7:00 PM to Tuesday 00:00: the "after the Drop" window. */
-export const AFTER_WINDOW_HOURS = 29;
-
 /**
  * Which face the sign shows. `phase` is My items' coarse Drop phase
- * ("between" | "live" | "closing"); `hoursSinceClose` is the time since the
- * most recent Drop closed. After the close until the end of the Monday that
- * follows (the seller Overview's AFTER window), it's "after".
+ * ("between" | "live" | "closing"); `afterWindow` is whether it's the "after
+ * the Drop" display (lib/dropCycle.ts afterDropDisplay: Sunday 7:00 PM to
+ * Monday 6:00 PM Toronto, the seller Overview's AFTER window too).
  */
-export function signState(phase: string, hoursSinceClose: number): SignState {
+export function signState(phase: string, afterWindow: boolean): SignState {
   if (phase === "live") return "live";
   if (phase === "closing") return "closing";
-  if (hoursSinceClose >= 0 && hoursSinceClose < AFTER_WINDOW_HOURS) return "after";
-  return "before";
+  return afterWindow ? "after" : "before";
 }
 
 const n = (count: number, one: string, many: string) => (count === 1 ? one : many);

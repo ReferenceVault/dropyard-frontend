@@ -117,6 +117,30 @@ p {
   text-wrap: pretty;
 }
 
+/* The click-to-navigate bar (components/NavigationProgress.tsx): a thin
+   orange bar along the top that creeps towards the end while the next page
+   loads. Above the fixed header; it takes no space and no pointer events. */
+.dy-nav-progress {
+  position: fixed; top: 0; left: 0; z-index: 2147483000;
+  height: 3px; width: 100%;
+  background: var(--color-dy-orange);
+  box-shadow: 0 0 6px rgba(249, 150, 5, 0.6);
+  transform-origin: left;
+  transform: scaleX(0);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 200ms ease-out 100ms, transform 200ms ease-out;
+}
+.dy-nav-progress.is-active {
+  opacity: 1;
+  transform: scaleX(0.85);
+  transition: opacity 0ms, transform 8s cubic-bezier(0.1, 0.7, 0.2, 1);
+}
+/* Reduced motion: no creeping, just the bar while it loads. */
+@media (prefers-reduced-motion: reduce) {
+  .dy-nav-progress, .dy-nav-progress.is-active { transition: opacity 0ms; transform: scaleX(1); }
+}
+
 /* Zero specificity, so a component's own focus style always wins. */
 :where(a, button, summary, [role="button"], [tabindex="0"]):focus-visible {
   outline: 3px solid var(--color-dy-orange);
@@ -987,6 +1011,18 @@ button.dy-banner-pill:not(:disabled):active {
   .dy-kraft-chip__date { padding: 0 10px 0 12px; gap: 7px; }
   .dy-kraft-chip__label { padding: 0 12px 0 10px; }
 }
+
+/* A full-width band in the same kraft: How it works' closing "Ready to join
+   the next Drop?". Same board gradient and grain as .dy-kraft-board. The
+   site's orange focus ring is faint on kraft (about 1.6:1), so focus here is
+   the sign's dark brown (8.7:1). */
+.dy-kraft-band {
+  background:
+    radial-gradient(ellipse at 20% 30%, rgba(255, 255, 255, 0.18), transparent 60%),
+    repeating-linear-gradient(90deg, rgba(120, 80, 30, 0.045) 0 2px, transparent 2px 7px),
+    linear-gradient(180deg, #EDD5AC, #E2C394);
+}
+.dy-kraft-band :focus-visible { outline: 3px solid #3B2410; outline-offset: 3px; }
 
 .dy-kraft-sign { position: relative; max-width: 840px; transform: rotate(-0.6deg); font-family: var(--font-instrument-sans), sans-serif; }
 .dy-kraft-board {

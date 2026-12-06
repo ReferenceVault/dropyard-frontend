@@ -11,6 +11,17 @@ import { NotificationsProvider } from "@/context/NotificationsContext";
 import { useAuth, type AuthUser } from "@/context/AuthContext";
 import { useSocketEvent } from "@/context/SocketContext";
 import { useClaimsVersion } from "@/context/useClaimsVersion";
+
+// My items asks where each item sits "now" (dropPlacement, the same answer as
+// the Overview's). Under the dev clock (?simulate=, as DropCycleContext reads
+// it) "now" is the simulated moment, so both views move together; the backend
+// ignores ?at= in production.
+function MINE_PATH(): string {
+  if (process.env.NODE_ENV === "production" || typeof window === "undefined") return "/api/items/mine";
+  const raw = new URLSearchParams(window.location.search).get("simulate");
+  const at = raw ? new Date(raw) : null;
+  return at && !Number.isNaN(at.getTime()) ? "/api/items/mine?at=" + encodeURIComponent(at.toISOString()) : "/api/items/mine";
+}
 import { apiRequest } from "@/lib/api";
 
 // Backend item shape — used for the seller-items pass-through to
@@ -196,7 +207,7 @@ function AuthedBuyerContent() {
     if (mode !== "seller" || !accessToken) { sellerItemsLoadedRef.current = false; return; }
     let cancelled = false;
     if (!sellerItemsLoadedRef.current) setSellerItemsLoading(true);
-    apiRequest<{ items: ApiItem[] }>("/api/items/mine", { token: accessToken, dedupe: true })
+    apiRequest<{ items: ApiItem[] }>(MINE_PATH(), { token: accessToken, dedupe: true })
       .then(({ items }) => { if (!cancelled) { setSellerItems(items); sellerItemsLoadedRef.current = true; } })
       .catch(() => { /* keep last known list on transient blip */ })
       .finally(() => { if (!cancelled) setSellerItemsLoading(false); });
@@ -210,7 +221,7 @@ function AuthedBuyerContent() {
     try {
       // dedupe: right after a claim action this rides on the refetch the
       // claims version has just started, rather than sending a second one.
-      const { items } = await apiRequest<{ items: ApiItem[] }>("/api/items/mine", { token: accessToken, dedupe: true });
+      const { items } = await apiRequest<{ items: ApiItem[] }>(MINE_PATH(), { token: accessToken, dedupe: true });
       setSellerItems(items);
     } catch {
       /* swallow — the user already saw the success toast from the form */
