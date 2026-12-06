@@ -6,6 +6,7 @@ import { apiRequest } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import { shortName, type ResolvedAvatar } from "@/lib/avatar";
 import { useClaimsVersion } from "@/context/useClaimsVersion";
+import { claimThreadsByItem } from "@/lib/claimThreads";
 
 const BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
 
@@ -44,6 +45,7 @@ export interface DropStats {
 export type LoadState = "loading" | "ready" | "error";
 
 const NO_SAVED_ITEMS = new Set<string>();
+const NO_CLAIM_THREADS: ReadonlyMap<string, string> = new Map();
 
 function toHomeItem(api: ApiItem): HomeItem {
   return {
@@ -98,6 +100,8 @@ export function useHomeData() {
   const neighbourCount = useNeighbourCount();
   const [savedIds, setSavedIds] = useState<Set<string>>(new Set());
   const [claimedIds, setClaimedIds] = useState<Set<string>>(new Set());
+  // itemId → conversationId of my claim in play on it (lib/claimThreads.ts).
+  const [claimThreads, setClaimThreads] = useState<ReadonlyMap<string, string>>(new Map());
   const [loadCount, setLoadCount] = useState(0);
   const reload = useCallback(() => setLoadCount((n) => n + 1), []);
 
@@ -151,9 +155,11 @@ export function useHomeData() {
       .catch(() => { /* hearts stay empty; saving still works */ });
     // A claim leaves the item LIVE for everyone, so the feed can't say which
     // ones are this buyer's. If this fails the backend still refuses a repeat.
-    apiRequest<{ claims?: Array<{ itemId: string; status: string }> }>("/api/claims/mine", { dedupe: true })
+    apiRequest<{ claims?: Array<{ id: string; itemId: string; status: string; conversationId?: string | null }> }>("/api/claims/mine", { dedupe: true })
       .then((data) => {
-        if (!cancelled) setClaimedIds(new Set((data.claims ?? []).filter((c) => c.status === "PROPOSED").map((c) => c.itemId)));
+        if (cancelled) return;
+        setClaimedIds(new Set((data.claims ?? []).filter((c) => c.status === "PROPOSED").map((c) => c.itemId)));
+        setClaimThreads(new Map([...claimThreadsByItem(data.claims)].map(([itemId, t]) => [itemId, t.conversationId])));
       })
       .catch(() => { /* cards just offer the claim */ });
     return () => { cancelled = true; };
@@ -183,6 +189,7 @@ export function useHomeData() {
     state, featured, liveFeatured, shelf, liveItems, feedPhase, reload, dropStats, neighbourCount, toggleSaved,
     savedIds:   user ? savedIds : NO_SAVED_ITEMS,
     claimedIds: user ? claimedIds : NO_SAVED_ITEMS,
+    claimThreads: user ? claimThreads : NO_CLAIM_THREADS,
     userId:     user?.id ?? null,
   };
 }

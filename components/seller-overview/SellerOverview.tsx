@@ -18,6 +18,8 @@ import { buildAttention, overviewState, type AttentionRow, type OverviewStateInf
 import { useSellerOverview, type ListingCard, type ListingStatus, type SellerOverviewData } from "./useSellerOverview";
 import { compactDuration, countdownParts, dropDateTime, dropDay, dropTime, greetingFor, plural, timeAgo } from "./format";
 import { SO, SO_FONT, SO_HAND } from "./theme";
+import { DROP_ZONE_ABBR } from "@/lib/dropCycle";
+import { co2KgEstimate } from "@/lib/impact";
 
 export interface SellerOverviewActions {
   listItem: () => void;
@@ -193,7 +195,9 @@ function DuringDropCard({ data, now, info }: { data: SellerOverviewData; now: nu
         <p style={dropBody}>
           {n > 0
             ? `${n} of your items ${n === 1 ? "is" : "are"} in the live Drop. ${info.closing ? "Last hours: drop prices or make unsold items free." : "Buyers are claiming now."}`
-            : "None of your items are in this Drop. Your Shelf items can still be claimed."}
+            // Shelf items count above (they're in the live pool), so none
+            // here means nothing listed at all; new listings go straight in.
+            : "None of your items are in this Drop yet. Anything you list now goes straight into it."}
         </p>
       </div>
       {/* Tablet widths: the countdown takes its own row under the status
@@ -203,10 +207,14 @@ function DuringDropCard({ data, now, info }: { data: SellerOverviewData; now: nu
   );
 }
 
+// The "Next Drop" date is the schedule's (the endpoint's next Drop), in
+// Toronto time with "ET". A seller who had nothing in the Drop (tookPart
+// false) gets the same card with words that don't speak of "your items".
 function AfterDropCard({ data, info }: { data: SellerOverviewData; info: OverviewStateInfo }) {
   const { stack, phone } = useContext(SizeCtx);
   const drop = info.afterDrop === "current" ? data.drops.current : data.drops.closed;
   const next = data.drops.next.liveStart;
+  const ended = `${dropDay(drop.closedStart)} at ${dropTime(drop.closedStart)} ${DROP_ZONE_ABBR}`;
   return (
     <DropCard label="Live Drop complete">
       <div style={{ flexShrink: 0 }}>
@@ -217,14 +225,23 @@ function AfterDropCard({ data, info }: { data: SellerOverviewData; info: Overvie
       </div>
       <Divider/>
       <div style={{ flex: 1, minWidth: 0 }}>
-        <p style={{ ...dropTitle, fontSize: 21 }}>Your items were live until {dropDay(drop.closedStart)} at {dropTime(drop.closedStart)}.</p>
-        <p style={dropBody}>Thanks for joining the Drop! Review what sold, arrange pickups, and update any unsold items on the Shelf.</p>
+        {info.tookPart ? (
+          <>
+            <p style={{ ...dropTitle, fontSize: 21 }}>Your items were live until {ended}.</p>
+            <p style={dropBody}>Thanks for joining the Drop! Review what sold, arrange pickups, and update any unsold items on the Shelf.</p>
+          </>
+        ) : (
+          <>
+            <p style={{ ...dropTitle, fontSize: 21 }}>This week&apos;s Drop ended {ended}.</p>
+            <p style={dropBody}>You didn&apos;t have anything in this one. List an item now and it&apos;ll be ready for next week&apos;s Drop.</p>
+          </>
+        )}
       </div>
       {!stack && <Divider/>}
       <div style={{ display: "flex", gap: 10, flexShrink: 0, ...(stack ? { flexBasis: "100%", paddingLeft: phone ? 0 : 98 } : { maxWidth: 250 }) }}>
         <CalendarDays aria-hidden="true" size={20} strokeWidth={2} style={{ color: SO.orange, flexShrink: 0, marginTop: 2 }}/>
         <div>
-          <p style={{ fontFamily: SO_FONT, fontSize: 16, fontWeight: 800, color: SO.ink, lineHeight: 1.3 }}>Next Drop: {dropDateTime(next)}</p>
+          <p style={{ fontFamily: SO_FONT, fontSize: 16, fontWeight: 800, color: SO.ink, lineHeight: 1.3 }}>Next Drop: {dropDateTime(next)} {DROP_ZONE_ABBR}</p>
           <p style={{ ...dropBody, fontSize: 14 }}>Prepare items for next week.</p>
         </div>
       </div>
@@ -527,7 +544,12 @@ function ListingsCard({ title, items, onSeeAll, onOpen, onListItem }: { title: s
 
 // ── Your Selling Snapshot ────────────────────────────────────────────────
 
-function SellingSnapshot({ period, first, items, lb, neighbours, after }: { period: string; first: { value: number; label: string }; items: number; lb: number; neighbours: number; after: boolean }) {
+// The middle figure: "~N lb · Kept out of landfill" before and during a Drop;
+// after it, "~N kg · est. CO₂ avoided" (lib/impact.ts, the History's estimate).
+// Both are estimates and say so, with how they're worked out in the tip.
+interface SnapshotImpact { value: number; unit: "lb" | "kg"; label: string; tip: string }
+
+function SellingSnapshot({ period, first, items, impact, neighbours, after }: { period: string; first: { value: number; label: string }; items: number; impact: SnapshotImpact; neighbours: number; after: boolean }) {
   const [tip, setTip] = useState(false);
   const { narrow, stack, phone } = useContext(SizeCtx);
   const stat = (icon: ReactNode, value: ReactNode, label: ReactNode, first = false) => (
@@ -555,22 +577,22 @@ function SellingSnapshot({ period, first, items, lb, neighbours, after }: { peri
         </div>
         {items === 0 && neighbours === 0 ? (
           <p style={{ flex: 1, padding: stack ? 0 : "0 24px", borderLeft: stack ? "none" : "1px solid " + SO.greenLine, fontFamily: SO_FONT, fontSize: 15, color: SO.text }}>
-            {after ? "Nothing sold in the last Drop. Unsold items are back on the Shelf." : period.startsWith("In the last") ? "No sales in the last 30 days yet. Your first sale will show up here." : "No claims in this Drop yet. They'll show up here as they come in."}
+            {after ? "No sales in this Drop, but your items are back on the Shelf where neighbours can still find them. Next week is a fresh start." : period.startsWith("In the last") ? "No sales in the last 30 days yet. Your first sale will show up here." : "No claims in this Drop yet. They'll show up here as they come in."}
           </p>
         ) : (
           <div style={{ display: "flex", flexDirection: phone ? "column" : "row", flex: 1, minWidth: 0 }}>
             {stat(<Tag aria-hidden="true" size={28} strokeWidth={1.8} style={{ color: SO.orange, flexShrink: 0 }}/>, first.value, first.label, true)}
             {stat(
               <Leaf aria-hidden="true" size={28} strokeWidth={1.8} style={{ color: SO.price, flexShrink: 0 }}/>,
-              <>~{lb} lb <span style={{ fontSize: 14, fontWeight: 700, color: SO.muted }}>est.</span></>,
+              <>~{impact.value} {impact.unit}{impact.unit === "lb" && <> <span style={{ fontSize: 14, fontWeight: 700, color: SO.muted }}>est.</span></>}</>,
               <span style={{ display: "inline-flex", alignItems: "center", gap: 4, position: "relative" }}>
-                Kept out of landfill
-                <button type="button" aria-label="About this estimate" aria-describedby="so-lb-tip" onClick={() => setTip((t) => !t)} onBlur={() => setTip(false)} onMouseEnter={() => setTip(true)} onMouseLeave={() => setTip(false)}
+                {impact.label}
+                <button type="button" aria-label="About this estimate" aria-describedby="so-impact-tip" onClick={() => setTip((t) => !t)} onBlur={() => setTip(false)} onMouseEnter={() => setTip(true)} onMouseLeave={() => setTip(false)}
                   style={{ width: 28, height: 28, border: "none", background: "transparent", color: SO.muted, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", borderRadius: 999 }}>
                   <Info size={16} aria-hidden="true"/>
                 </button>
-                <span id="so-lb-tip" role="tooltip" style={{ position: "absolute", left: 0, bottom: "calc(100% + 8px)", width: 260, padding: "10px 12px", borderRadius: 12, background: SO.ink, color: "#fff", fontFamily: SO_FONT, fontSize: 13, lineHeight: 1.45, boxShadow: "0 10px 24px rgba(0,0,0,0.2)", zIndex: 5, ...(tip ? {} : { width: 1, height: 1, padding: 0, overflow: "hidden", clip: "rect(0,0,0,0)" }) }}>
-                  Estimated from a typical weight for each item&apos;s category. DropYard doesn&apos;t weigh items.
+                <span id="so-impact-tip" role="tooltip" style={{ position: "absolute", left: 0, bottom: "calc(100% + 8px)", width: 260, padding: "10px 12px", borderRadius: 12, background: SO.ink, color: "#fff", fontFamily: SO_FONT, fontSize: 13, lineHeight: 1.45, boxShadow: "0 10px 24px rgba(0,0,0,0.2)", zIndex: 5, ...(tip ? {} : { width: 1, height: 1, padding: 0, overflow: "hidden", clip: "rect(0,0,0,0)" }) }}>
+                  {impact.tip}
                 </span>
               </span>,
             )}
@@ -629,13 +651,18 @@ export function SellerOverview({ firstName, accessToken, refreshKey, actions, bu
 
   const greeting = `${greetingFor(now)}, ${firstName}`;
   let message: string, buttons: ReactNode;
-  if (isNew) {
-    message = state === "during" ? "The Drop is live now. List your first item: it goes on the Shelf, where neighbours can claim it straight away." : "List your first item to join Saturday's Drop.";
+  if (state === "after" && !info.tookPart) {
+    // Nothing in that Drop (a brand-new seller too): the simple version.
+    message = "This week's Drop has wrapped up. List an item now so it's ready for next week's Drop.";
+    buttons = <OrangeButton onClick={actions.listItem}><Plus size={18} aria-hidden="true"/> List an item for next week</OrangeButton>;
+  } else if (isNew) {
+    message = state === "during" ? "The Drop is live now. List your first item: it goes straight into the Drop, where neighbours can claim it right away." : "List your first item to join Saturday's Drop.";
     buttons = <OrangeButton onClick={actions.listItem}><Plus size={18} aria-hidden="true"/> List an Item</OrangeButton>;
   } else if (state === "during") {
-    message = s.inCurrentDrop > 0 && s.itemsClaimed > 0 ? "Your items are live and neighbours are already claiming them." : s.inCurrentDrop > 0 ? "Your items are live in the Drop. Neighbours can claim them now." : "The Drop is live now. Your Shelf items can be claimed too.";
+    message = s.inCurrentDrop > 0 && s.itemsClaimed > 0 ? "Your items are live and neighbours are already claiming them." : s.inCurrentDrop > 0 ? "Your items are live in the Drop. Neighbours can claim them now." : "The Drop is live now. Anything you list goes straight into it.";
     buttons = <><OrangeButton onClick={() => actions.goToItems("live")}><Eye size={18} aria-hidden="true"/> View Live Items</OrangeButton>{shareBtn}</>;
   } else if (state === "after") {
+    // Review Results: History, where the seller's sales and ratings are.
     message = "This week's Drop has wrapped up. Review your results, arrange pickups and update anything back on the Shelf.";
     buttons = <><OrangeButton onClick={() => actions.nav("history")}><BarChart3 size={18} aria-hidden="true"/> Review Results</OrangeButton><OutlineButton onClick={() => actions.nav("items")}><Box size={17} aria-hidden="true"/> View My Items</OutlineButton></>;
   } else {
@@ -643,16 +670,38 @@ export function SellerOverview({ firstName, accessToken, refreshKey, actions, bu
     buttons = shareBtn;
   }
 
+  // Post-Drop Listings: what was in the closed Drop's live pool (Drop and
+  // Shelf items alike); "See all" opens My items on "From last Drop", the
+  // same rule (backend lib/dropPlacement.ts wasInClosedDropPool).
   const listings = state === "during"
     ? { title: "Live Drop Listings", items: data.listings.liveDrop, filter: "live" }
     : state === "after"
-      ? { title: "Post-Drop Listings", items: data.listings.postDrop, filter: null }
+      ? { title: "Post-Drop Listings", items: data.listings.postDrop, filter: "lastdrop" }
       : { title: "My Recent Listings", items: data.listings.recent, filter: null };
+  const lbImpact = (lb: number): SnapshotImpact => ({ value: lb, unit: "lb", label: "Kept out of landfill", tip: "Estimated from a typical weight for each item's category. DropYard doesn't weigh items." });
   const snap = state === "during"
-    ? { period: "In this live drop (so far)", first: { value: data.snapshot.currentDrop.claimed, label: "Items claimed" }, items: data.snapshot.currentDrop.claimed, lb: data.snapshot.currentDrop.lb, neighbours: data.snapshot.currentDrop.neighbours }
+    ? { period: "In this live drop (so far)", first: { value: data.snapshot.currentDrop.claimed, label: "Items claimed" }, items: data.snapshot.currentDrop.claimed, impact: lbImpact(data.snapshot.currentDrop.lb), neighbours: data.snapshot.currentDrop.neighbours }
     : state === "after"
-      ? { period: "From the last live drop", first: { value: data.snapshot.closedDrop.sold, label: "Items sold" }, items: data.snapshot.closedDrop.sold, lb: data.snapshot.closedDrop.lb, neighbours: data.snapshot.closedDrop.neighbours }
-      : { period: "In the last 30 days", first: { value: data.snapshot.last30Days.sold, label: "Items sold" }, items: data.snapshot.last30Days.sold, lb: data.snapshot.last30Days.lb, neighbours: data.snapshot.last30Days.neighbours };
+      ? {
+          period: "From the last live Drop", first: { value: data.snapshot.closedDrop.sold, label: data.snapshot.closedDrop.sold === 1 ? "Item sold" : "Items sold" }, items: data.snapshot.closedDrop.sold,
+          impact: { value: co2KgEstimate(data.snapshot.closedDrop.sold), unit: "kg", label: "est. CO₂ avoided", tip: "Estimated at 2.5 kg of CO₂ for each item sold, the same estimate as your History. DropYard doesn't measure it." } as SnapshotImpact,
+          neighbours: data.snapshot.closedDrop.neighbours,
+        }
+      : { period: "In the last 30 days", first: { value: data.snapshot.last30Days.sold, label: "Items sold" }, items: data.snapshot.last30Days.sold, impact: lbImpact(data.snapshot.last30Days.lb), neighbours: data.snapshot.last30Days.neighbours };
+
+  // AFTER, for a seller with nothing in that Drop: the hero, the status card
+  // with the next Drop, and anything that still needs them (older pickups).
+  if (state === "after" && !info.tookPart) {
+    return shell(
+      <>
+        <OverviewHero greeting={greeting} message={message} buttons={buttons}/>
+        <div className="dy-so-inner" style={{ display: "flex", flexDirection: "column", gap: size.phone ? 14 : 18 }}>
+          <AfterDropCard data={data} info={info}/>
+          {rows.length > 0 && <AttentionList rows={rows} state={state} now={nowMs} actions={actions} buyerNames={buyerNames}/>}
+        </div>
+      </>,
+    );
+  }
 
   return shell(
     <>
@@ -662,9 +711,9 @@ export function SellerOverview({ firstName, accessToken, refreshKey, actions, bu
         <StatTiles data={data} after={state === "after"}/>
         <div style={{ display: "grid", gridTemplateColumns: size.stack ? "minmax(0, 1fr)" : "minmax(0, 1.08fr) minmax(0, 1fr)", gap: size.phone ? 14 : 18, alignItems: "stretch" }}>
           <AttentionList rows={rows} state={state} now={nowMs} actions={actions} buyerNames={buyerNames}/>
-          <ListingsCard title={listings.title} items={listings.items} onSeeAll={() => actions.goToItems(listings.filter)} onOpen={(id) => actions.goToItems(null, id)} onListItem={actions.listItem}/>
+          <ListingsCard title={listings.title} items={listings.items} onSeeAll={() => actions.goToItems(listings.filter)} onOpen={(id) => actions.goToItems(listings.filter === "lastdrop" ? "lastdrop" : null, id)} onListItem={actions.listItem}/>
         </div>
-        <SellingSnapshot period={snap.period} first={snap.first} items={snap.items} lb={snap.lb} neighbours={snap.neighbours} after={state === "after"}/>
+        <SellingSnapshot period={snap.period} first={snap.first} items={snap.items} impact={snap.impact} neighbours={snap.neighbours} after={state === "after"}/>
       </div>
     </>,
   );

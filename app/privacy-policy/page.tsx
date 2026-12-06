@@ -3,8 +3,8 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 
-const EFFECTIVE_DATE = "May 27, 2026";
-const LAST_UPDATED = "May 27, 2026";
+// Dates: lib/legalDates (shared with the other legal pages).
+import { LEGAL_EFFECTIVE_DATE as EFFECTIVE_DATE, LEGAL_LAST_UPDATED as LAST_UPDATED } from "@/lib/legalDates";
 
 const sections = [
   { num: "1",  title: "About DropYard" },
@@ -180,7 +180,7 @@ export default function PrivacyPolicyPage() {
           </h1>
 
           <p className="mt-6 text-[17px] leading-relaxed text-emerald-100/95 sm:text-[19px] max-w-2xl mx-auto">
-            How <strong className="text-white">DropYard Inc.</strong> collects, uses,
+            How <strong className="text-white">DropYard Marketplace Inc.</strong> collects, uses,
             and protects your personal information — in plain English.
           </p>
 
@@ -288,8 +288,9 @@ export default function PrivacyPolicyPage() {
                   the items you list or claim, and basic technical data.{" "}
                   <strong className="text-dy-forest">We don&apos;t sell your data.</strong>{" "}
                   <strong className="text-dy-forest">We don&apos;t share it with advertisers.</strong>{" "}
-                  You can ask us to show, correct, or delete what we have at any
-                  time by emailing{" "}
+                  You can delete your account yourself in Settings, and ask us
+                  to show, correct, or delete what we have at any time by
+                  emailing{" "}
                   <a
                     href="mailto:info@dropyard.app"
                     className="font-semibold text-emerald-700 underline underline-offset-4 hover:text-emerald-900"
@@ -304,16 +305,16 @@ export default function PrivacyPolicyPage() {
             {/* Section 1 */}
             <Section num="1" title="About DropYard">
               <p>
-                <DropCap>D</DropCap>ropYard Inc. (&ldquo;DropYard,&rdquo;
+                <DropCap>D</DropCap>ropYard Marketplace Inc. (&ldquo;DropYard,&rdquo;
                 &ldquo;we,&rdquo; &ldquo;us,&rdquo; or &ldquo;our&rdquo;) operates a
-                neighbourhood moving-sale marketplace at{" "}
+                neighbourhood online marketplace at{" "}
                 <a
                   href="https://dropyard.app"
                   className="font-semibold text-emerald-700 underline underline-offset-4 hover:text-emerald-900"
                 >
                   dropyard.app
                 </a>{" "}
-                (the &ldquo;Service&rdquo;). DropYard Inc. is incorporated in{" "}
+                (the &ldquo;Service&rdquo;). DropYard Marketplace Inc. is incorporated in{" "}
                 <strong>Ontario, Canada</strong>.
               </p>
             </Section>
@@ -445,15 +446,41 @@ export default function PrivacyPolicyPage() {
                 the Service. These vendors are contractually required to use your
                 data only on our behalf and only for the purposes we specify.
               </p>
-              <div className="mt-5 space-y-3">
-                <Placeholder>
-                  [LIST TO CONFIRM — categories of providers, e.g. hosting, email
-                  delivery, image storage]
-                </Placeholder>
-                <Placeholder>
-                  [LIST TO CONFIRM — specific providers and the data they process]
-                </Placeholder>
+              {/* From the code (all three repos): @aws-sdk/client-s3,
+                  resend (or SMTP), @react-oauth/google + google-auth-library
+                  + the app's Google Sign-In, expo-server-sdk with the app's
+                  google-services.json (FCM) and iOS push (APNs). No analytics,
+                  advertising or payment SDKs. Hosting: AWS, servers in Canada
+                  (confirmed by the team; not in the repos). */}
+              <p className="mt-4">
+                The kinds of providers we use: hosting, photo storage, email
+                delivery, sign-in with Google, and push notifications for the
+                DropYard app. We don&apos;t work with advertising networks, and
+                DropYard doesn&apos;t process payments.
+              </p>
+              <div className="mt-5 grid gap-3 sm:grid-cols-2">
+                <UseCard
+                  label="Amazon Web Services"
+                  desc="Hosts our servers in Canada (the website, API and database) and stores the photos you upload: listing photos, profile pictures and photos sent in messages."
+                />
+                <UseCard
+                  label="Resend"
+                  desc="Sends our emails (account, claims, pickups and reminders). Gets your name, email address and the content of each email."
+                />
+                <UseCard
+                  label="Google"
+                  desc="Sign in with Google, if you use it: confirms who you are and gives us your name and email address. Its sign-in script loads on our pages."
+                />
+                <UseCard
+                  label="Expo, Google Firebase and Apple"
+                  desc="Deliver push notifications to the DropYard app. They get your device's push token and the notification text, such as an item title or a message preview."
+                />
               </div>
+              <p className="mt-5">
+                Some of these providers store or process information outside
+                Canada, including in the United States, where it may be subject
+                to that country&apos;s laws.
+              </p>
               <p className="mt-5">
                 We may also disclose information when required by law, regulation,
                 valid legal process, or to protect the rights, property, or safety
@@ -498,7 +525,7 @@ export default function PrivacyPolicyPage() {
               <div className="mt-5 grid gap-3 sm:grid-cols-2">
                 <RightCard label="Access" desc="See the personal information we hold about you" />
                 <RightCard label="Correct" desc="Fix information that is inaccurate or incomplete" />
-                <RightCard label="Delete" desc="Request removal, subject to legal and operational limits" />
+                <RightCard label="Delete" desc="Delete your account in Settings, or ask us to remove information, subject to legal and operational limits" />
                 <RightCard label="Withdraw consent" desc="Stop our processing at any time" />
               </div>
               <p className="mt-5">
@@ -808,16 +835,6 @@ function SafeguardChip({ label }: { label: string }) {
   );
 }
 
-function Placeholder({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="flex items-start gap-3 rounded-xl border border-dashed border-amber-300 bg-amber-50/40 p-4 text-[13px] italic text-amber-800">
-      <svg viewBox="0 0 24 24" fill="none" className="mt-0.5 h-4 w-4 flex-shrink-0">
-        <path d="M12 9v4m0 4h.01M10.3 3.86l-8.4 14a2 2 0 001.7 3h16.8a2 2 0 001.7-3l-8.4-14a2 2 0 00-3.4 0z" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-      <span>{children}</span>
-    </div>
-  );
-}
 
 function ContactCard({ big = false }: { big?: boolean }) {
   return (
@@ -827,7 +844,7 @@ function ContactCard({ big = false }: { big?: boolean }) {
           <Icon.Building className="h-5 w-5" />
         </div>
         <div>
-          <strong className="block text-dy-forest">DropYard Inc.</strong>
+          <strong className="block text-dy-forest">DropYard Marketplace Inc.</strong>
           <span className="text-[13px] text-slate-600">Ontario, Canada</span>
         </div>
       </div>

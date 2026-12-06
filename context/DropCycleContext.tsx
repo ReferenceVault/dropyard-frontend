@@ -70,7 +70,9 @@ export function DropCycleProvider({ children }: { children: React.ReactNode }) {
   // Ignored in production builds so a crafted URL can't shift what a real
   // user sees. Invalid dates are ignored and the real clock is used.
   useEffect(() => {
-    if (process.env.NODE_ENV === "production") return;
+    // Exactly development, like the backend's ?at= (lib/devClock.ts there):
+    // a production or test build never honours it.
+    if (process.env.NODE_ENV !== "development") return;
     if (typeof window === "undefined") return;
     const raw = new URLSearchParams(window.location.search).get("simulate");
     if (!raw) return;

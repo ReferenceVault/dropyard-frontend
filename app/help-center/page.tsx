@@ -2,6 +2,9 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
+// Lucide's sprout for "help us grow" (it was a four-point sparkle, which
+// reads as an AI feature).
+import { Sprout } from "lucide-react";
 
 const Icon = {
   Mail: (p: any) => (
@@ -33,9 +36,6 @@ const Icon = {
   ),
   Heart: (p: any) => (
     <svg viewBox="0 0 24 24" fill="none" {...p}><path d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round"/></svg>
-  ),
-  Sparkle: (p: any) => (
-    <svg viewBox="0 0 24 24" fill="none" {...p}><path d="M12 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2 2-5z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round"/></svg>
   ),
   Hand: (p: any) => (
     <svg viewBox="0 0 24 24" fill="none" {...p}><path d="M9 11V5a2 2 0 114 0v6M13 11V4a2 2 0 114 0v8M17 11V6a2 2 0 114 0v8a7 7 0 01-7 7h-2a7 7 0 01-7-7v-2a2 2 0 114 0" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round"/></svg>
@@ -121,7 +121,7 @@ export default function HelpCenterPage() {
               href="#help-us-grow"
               className="inline-flex items-center gap-2 rounded-full bg-white/10 backdrop-blur px-5 py-3 text-[13px] font-semibold text-white ring-1 ring-white/30 transition hover:bg-white/20 hover:-translate-y-0.5"
             >
-              <Icon.Sparkle className="h-4 w-4" />
+              <Sprout className="h-4 w-4" strokeWidth={2} aria-hidden />
               I want to help DropYard grow
             </a>
           </div>
@@ -203,13 +203,13 @@ export default function HelpCenterPage() {
             </HelpPathCard>
 
             <HelpPathCard
-              accent="rose"
+              accent="safety"
               icon={<Icon.Phone className="h-6 w-6" />}
               title="Emergencies"
               desc="Urgent and safety-related — always 9-1-1 first."
             >
-              <div className="rounded-xl border-2 border-rose-300 bg-white p-4 text-center">
-                <p className="text-[11px] font-black uppercase tracking-wider text-rose-700">
+              <div className="rounded-xl border-2 border-dy-red/40 bg-white p-4 text-center">
+                <p className="text-[11px] font-black uppercase tracking-wider text-dy-red">
                   Call now
                 </p>
                 <p className="mt-1 text-[29px] font-black tracking-tight text-dy-forest">
@@ -230,7 +230,7 @@ export default function HelpCenterPage() {
             {/* Quick answers */}
             <div className="rounded-3xl bg-white p-7 shadow-[0_10px_40px_rgba(0,0,0,0.06)] border border-slate-100">
               <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-50 text-violet-700 ring-4 ring-violet-200">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#FBF1DF] text-[#684822] ring-4 ring-[#E8CFA2]">
                   <Icon.Book className="h-5 w-5" />
                 </div>
                 <h3 className="text-[17px] font-bold text-dy-forest">
@@ -284,7 +284,7 @@ export default function HelpCenterPage() {
                 <ResponseRow
                   label="Urgent safety reports"
                   time="As fast as we can during waking hours"
-                  accent="rose"
+                  accent="safety"
                 />
               </div>
               <p className="mt-5 text-[11px] text-slate-600">
@@ -321,7 +321,7 @@ export default function HelpCenterPage() {
           <SectionHeader
             eyebrow="Help us grow"
             accent="amber"
-            icon={<Icon.Sparkle className="h-6 w-6" />}
+            icon={<Sprout className="h-6 w-6" strokeWidth={2} aria-hidden />}
             title="DropYard is small, local, and listening."
             sub="Some of the most useful things you can do for the community don't cost anything."
           />
@@ -356,7 +356,7 @@ export default function HelpCenterPage() {
             />
 
             <ContributionCard
-              accent="violet"
+              accent="kraft"
               icon={<Icon.Megaphone className="h-6 w-6" />}
               title="Tell a neighbour"
               lead="Word-of-mouth from one resident to another is worth more than any ad we could buy."
@@ -370,7 +370,7 @@ export default function HelpCenterPage() {
             />
 
             <ContributionCard
-              accent="rose"
+              accent="kraft"
               icon={<Icon.Bug className="h-6 w-6" />}
               title="Report bugs"
               lead="The faster we hear about a bug, the faster everyone gets a fix."
@@ -384,7 +384,7 @@ export default function HelpCenterPage() {
             />
 
             <ContributionCard
-              accent="sky"
+              accent="green"
               icon={<Icon.Heart className="h-6 w-6" />}
               title="Share your story"
               lead="A great find, a smooth pickup, a neighbour you wouldn't otherwise have met. If a DropYard exchange made your week, tell us."
@@ -425,7 +425,7 @@ export default function HelpCenterPage() {
               A note on the small print
             </p>
             <p className="mx-auto mt-4 max-w-2xl text-[13px] text-slate-600 leading-relaxed">
-              DropYard is operated by <strong>DropYard Inc.</strong>, based in
+              DropYard is operated by <strong>DropYard Marketplace Inc.</strong>, based in
               Ontario, Canada. For privacy concerns, see our{" "}
               <Link
                 href="/privacy-policy"
@@ -470,12 +470,15 @@ export default function HelpCenterPage() {
 /* Sub-components                                     */
 /* -------------------------------------------------- */
 
+// The site's palette only: green, amber and the kraft browns of the For
+// Buyers / For Sellers refresh (.dy-kraft-band); kraft text #684822 is 7.4:1 on
+// its tile, 8.3:1 on white. "safety" (Emergencies, urgent reports) keeps a red
+// signal, in the site's own red (--color-dy-red, 5.0:1 on white), on kraft.
 const accentClasses: Record<string, { bg: string; text: string; ring: string; dot: string; border: string }> = {
   green:  { bg: "bg-emerald-50",  text: "text-emerald-700",  ring: "ring-emerald-200",  dot: "bg-emerald-500", border: "border-emerald-200" },
   amber:  { bg: "bg-amber-50",    text: "text-amber-700",    ring: "ring-amber-200",    dot: "bg-amber-500",   border: "border-amber-200" },
-  violet: { bg: "bg-violet-50",   text: "text-violet-700",   ring: "ring-violet-200",   dot: "bg-violet-500",  border: "border-violet-200" },
-  rose:   { bg: "bg-rose-50",     text: "text-rose-700",     ring: "ring-rose-200",     dot: "bg-rose-500",    border: "border-rose-200" },
-  sky:    { bg: "bg-sky-50",      text: "text-sky-700",      ring: "ring-sky-200",      dot: "bg-sky-500",     border: "border-sky-200" },
+  kraft:  { bg: "bg-[#FBF1DF]",   text: "text-[#684822]",    ring: "ring-[#E8CFA2]",    dot: "bg-[#8A5A1E]",   border: "border-[#E8CFA2]" },
+  safety: { bg: "bg-[#FBF1DF]",   text: "text-dy-red",       ring: "ring-[#E8CFA2]",    dot: "bg-dy-red",      border: "border-dy-red/40" },
 };
 
 function SectionHeader({
@@ -516,7 +519,7 @@ function HelpPathCard({
   cta,
   children,
 }: {
-  accent: "green" | "amber" | "rose";
+  accent: "green" | "amber" | "safety";
   icon: React.ReactNode;
   title: string;
   desc: string;
@@ -557,13 +560,13 @@ function QuickLink({
   return (
     <Link
       href={href}
-      className="group flex items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-3.5 transition-all hover:border-violet-300 hover:bg-violet-50/40"
+      className="group flex items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-3.5 transition-all hover:border-[#E8CFA2] hover:bg-[#FBF1DF]/40"
     >
       <div>
         <p className="text-[13px] font-bold text-dy-forest">{label}</p>
         <p className="text-[11px] text-slate-500">{desc}</p>
       </div>
-      <span className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full bg-violet-100 text-violet-700 transition-transform group-hover:translate-x-1">
+      <span className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full bg-[#F6E6C8] text-[#684822] transition-transform group-hover:translate-x-1">
         <Icon.Arrow className="h-3.5 w-3.5" />
       </span>
     </Link>
@@ -577,7 +580,7 @@ function ResponseRow({
 }: {
   label: string;
   time: string;
-  accent: "green" | "amber" | "rose";
+  accent: "green" | "amber" | "safety";
 }) {
   const c = accentClasses[accent];
   return (
@@ -603,7 +606,7 @@ function ContributionCard({
   ctaTopicId,
   ctaIsShare = false,
 }: {
-  accent: "green" | "amber" | "violet" | "rose" | "sky";
+  accent: "green" | "amber" | "kraft";
   icon: React.ReactNode;
   title: string;
   lead: string;

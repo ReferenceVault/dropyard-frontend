@@ -91,6 +91,16 @@ const nextConfig: NextConfig = {
   // a low-grade info leak (helps attackers narrow CVE searches) and trips
   // the "fingerprint exposure" check on most security scanners. Off.
   poweredByHeader: false,
+  // Listing photos through the image optimiser (components/ItemPhoto.tsx):
+  // the S3 originals were served as uploaded, megabytes each. Any S3 bucket
+  // host, item images only. Each photo URL is unique and never changes, so
+  // the resized copies can be kept for 30 days.
+  images: {
+    remotePatterns: [
+      { protocol: "https", hostname: "**.amazonaws.com", pathname: "/images/**" },
+    ],
+    minimumCacheTTL: 2_592_000,
+  },
   async headers() {
     return [
       {

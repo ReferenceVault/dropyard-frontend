@@ -6,6 +6,8 @@ import { GlobalLayout } from "@/components/GlobalLayout";
 import { GoogleOAuthProviderWrapper } from "@/components/GoogleOAuthProviderWrapper";
 import { AuthProvider } from "@/context/AuthContext";
 import { SocketProvider } from "@/context/SocketContext";
+import { NavigationProgress } from "@/components/NavigationProgress";
+import { HashScroll } from "@/lib/hashScroll";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -59,6 +61,12 @@ export default function RootLayout({
         className={`${geistSans.variable} ${geistMono.variable} ${instrumentSans.variable} ${caveat.variable} antialiased`}
         suppressHydrationWarning
       >
+        {/* Feedback the moment an internal link is clicked (see the component). */}
+        <Suspense fallback={null}>
+          <NavigationProgress />
+        </Suspense>
+        {/* Lands a link with a #fragment on its section (lib/hashScroll). */}
+        <HashScroll />
         <GoogleOAuthProviderWrapper>
           <AuthProvider>
             <SocketProvider>

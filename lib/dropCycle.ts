@@ -4,7 +4,8 @@
  * Mon-Wed:  Submission - Sellers upload items for upcoming Drop
  * Thu-Fri:  Preview - Buyers browse and save, no claiming
  * Sat 8am:  DROP GOES LIVE - Claiming opens
- * Sat-Sun:  Claim & Pickup - 48-hour window
+ * Sat-Sun:  Claim & Pickup - Sat 8:00 AM to Sun 7:00 PM ET (35 hours; 34 or 36
+ *           on the two DST weekends)
  * Sun 7pm:  Drop closes
  */
 
@@ -378,6 +379,38 @@ export function toSellerOverviewPhase(
   const msLeft = closeAt.getTime() - now.getTime();
   if (msLeft <= closingThresholdHours * 60 * 60 * 1000) return "closing";
   return "live";
+}
+
+// ─────────────────────────────────────────────────────────────────
+// The seller "after the Drop" display: the seller Overview's AFTER state and
+// the My items sign. From a Drop's close (Sunday 7:00 PM Toronto) until
+// Monday 6:00 PM Toronto; then the "before" state takes over. Toronto wall
+// clock, so daylight saving and the viewer's own zone don't move it.
+// ⚠ Keep in sync with afterDropDisplayUntil in
+// dropyard_backend/src/lib/dropCycle.ts, which sends the same end time
+// (afterUntil) with GET /api/items/overview.
+// ─────────────────────────────────────────────────────────────────
+
+/** Hour (Toronto) on the Monday after a Drop when the "after" display ends. 18 = 6 PM. */
+export const AFTER_DISPLAY_END_HOUR = 18;
+
+/** The most recent Drop close (Sunday 7:00 PM Toronto) at or before `now`. */
+export function lastDropClose(now: Date = new Date()): Date {
+  const { weekday, hour } = torontoParts(now);
+  const daysBack = weekday === DROP_CLOSE_DAY ? (hour >= DROP_CLOSE_HOUR ? 0 : 7) : (weekday - DROP_CLOSE_DAY + 7) % 7;
+  return torontoShift(now, -daysBack, DROP_CLOSE_HOUR);
+}
+
+/** Monday 6:00 PM Toronto after the Drop that closed at `closedStart`. */
+export function afterDropDisplayUntil(closedStart: Date): Date {
+  return torontoShift(closedStart, 1, AFTER_DISPLAY_END_HOUR);
+}
+
+/** The "after" display at `now`: the close it's about and when it ends, or null outside it. */
+export function afterDropDisplay(now: Date = new Date()): { closedStart: Date; until: Date } | null {
+  const closedStart = lastDropClose(now);
+  const until = afterDropDisplayUntil(closedStart);
+  return now.getTime() >= closedStart.getTime() && now.getTime() < until.getTime() ? { closedStart, until } : null;
 }
 
 /**

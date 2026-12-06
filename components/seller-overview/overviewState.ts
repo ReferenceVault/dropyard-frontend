@@ -2,13 +2,14 @@
 // Attention" rows, as pure functions of the time and GET /api/items/overview.
 // No imports, so `node --test tests/overviewState.test.mjs` runs them as is.
 //
-// States (times are the Drop record's, Toronto, from the endpoint):
+// States (times are Toronto instants from the endpoint):
 //   DURING — the live Drop: liveStart ≤ now < closedStart. The last 3 hours
 //            are "closing" (the closing-time row and note).
-//   AFTER  — from the close until the end of the Monday after (afterUntil),
-//            then on while the seller still has open pickups from that Drop,
-//            until the next preview days start (afterCap). Only for a seller
-//            who took part (hadActivity); anyone else goes straight to BEFORE.
+//   AFTER  — from the close (Sunday 7:00 PM) until Monday 6:00 PM (afterUntil:
+//            the backend's afterDropDisplayUntil, the same rule as
+//            lib/dropCycle.ts afterDropDisplayUntil), for every seller.
+//            `tookPart` (the seller had items in that Drop's live pool, or a
+//            sale in it) picks the full version or the simple one.
 //   BEFORE — the rest; `preview` on the preview days (Thu–Fri).
 
 export type OverviewStateName = "before" | "during" | "after";
@@ -18,10 +19,10 @@ export interface OverviewDrop {
   previewStart: string;
   liveStart: string;
   closedStart: string;
+  /** Monday 6:00 PM Toronto after its close: when its AFTER state ends. */
   afterUntil: string;
-  afterCap: string;
+  /** The seller had items in its live pool, or a sale in it. */
   hadActivity: boolean;
-  openPickups: number;
 }
 
 export interface OverviewStateInfo {
@@ -32,6 +33,8 @@ export interface OverviewStateInfo {
   closing: boolean;
   /** Which Drop the AFTER state is about ("current" once this week's has closed). */
   afterDrop: "current" | "closed" | null;
+  /** AFTER: the seller took part in that Drop (the full version), else the simple one. */
+  tookPart: boolean;
   /** The next moment the state (or its flags) can change, ms; null if none known. */
   changesAt: number | null;
 }
@@ -45,27 +48,22 @@ export function overviewState(now: number, drops: { current: OverviewDrop; close
 
   if (now >= liveStart && now < closedStart) {
     const closing = closedStart - now <= CLOSING_WINDOW_MS;
-    return { state: "during", preview: false, closing, afterDrop: null, changesAt: closing ? closedStart : closedStart - CLOSING_WINDOW_MS };
+    return { state: "during", preview: false, closing, afterDrop: null, tookPart: false, changesAt: closing ? closedStart : closedStart - CLOSING_WINDOW_MS };
   }
 
   // The Drop that has closed most recently, as of now: this week's from its
   // close (even before the data is refetched), else the endpoint's "closed".
   const closedIsCurrent = now >= closedStart;
   const closed = closedIsCurrent ? cur : drops.closed;
-  if (closed.hadActivity && now >= t(closed.closedStart)) {
-    const until = t(closed.afterUntil), cap = t(closed.afterCap);
-    if (now < until) {
-      return { state: "after", preview: false, closing: false, afterDrop: closedIsCurrent ? "current" : "closed", changesAt: closed.openPickups > 0 ? cap : until };
-    }
-    if (closed.openPickups > 0 && now < cap) {
-      return { state: "after", preview: false, closing: false, afterDrop: closedIsCurrent ? "current" : "closed", changesAt: cap };
-    }
+  const until = t(closed.afterUntil);
+  if (now >= t(closed.closedStart) && now < until) {
+    return { state: "after", preview: false, closing: false, afterDrop: closedIsCurrent ? "current" : "closed", tookPart: closed.hadActivity, changesAt: until };
   }
 
   const previewStart = t(cur.previewStart);
   const preview = now >= previewStart && now < liveStart;
   const next = [previewStart, liveStart].filter((x) => x > now);
-  return { state: "before", preview, closing: false, afterDrop: null, changesAt: next.length ? Math.min(...next) : null };
+  return { state: "before", preview, closing: false, afterDrop: null, tookPart: false, changesAt: next.length ? Math.min(...next) : null };
 }
 
 // ── Needs Your Attention ─────────────────────────────────────────────────

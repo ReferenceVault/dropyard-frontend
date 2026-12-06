@@ -5,6 +5,7 @@ import { Check, CheckCircle, Clock, Hourglass, CalendarClock, RefreshCw, RotateC
 import { claimPill, tidyPickupTime, savedPickupAt, savedPickupText, savedSlotClock } from "./claimStatus";
 import { MC, MF } from "./theme";
 import { offerAmountProblem, wholeAmountText } from "@/lib/amountInput";
+import "./OfferBanner.css";
 
 export interface OfferBannerClaim {
   id: string;
@@ -72,21 +73,18 @@ const srOnly: CSSProperties = { position: "absolute", width: 1, height: 1, paddi
 // Colours (all from the Messages tokens, WCAG AA): ink on the peach card
 // 12.7:1, the grey lines (MC.mink) 4.7:1; the amber pill #8A4B00 on #FFE4C4
 // 5.6:1; the green pill MC.greenDeep on MC.greenMist 6.2:1; buttons: white on
-// MC.green 4.9:1, MC.greenDeep on white 7.4:1, MC.claret on white 5.0:1. Every
-// button is at least 44px tall.
-const PEACH = MC.amberMist;
+// MC.green 4.9:1, MC.greenDeep on white 7.4:1, MC.claret on white 5.0:1.
+// Passed to OfferBanner.css as custom properties, so the tokens stay here.
 const PILL_AMBER = { bg: "#FFE4C4", color: "#8A4B00" };
 const PILL_GREEN = { bg: MC.greenMist, color: MC.greenDeep };
+const TOKENS = {
+  "--ob-peach": MC.amberMist, "--ob-edge": MC.amber + "40", "--ob-paper": MC.paper, "--ob-ink": MC.ink, "--ob-mink": MC.mink,
+  "--ob-green": MC.green, "--ob-green-deep": MC.greenDeep, "--ob-claret": MC.claret, "--ob-fawn": MC.fawn, "--ob-orange": MC.orange,
+  "--ob-head": MF.head, "--ob-body": MF.body,
+} as CSSProperties;
 
-const btn = (kind: "primary" | "outline" | "danger" | "quiet", busy: boolean, full = false): CSSProperties => ({
-  display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 8, minHeight: 44, padding: "10px 18px",
-  borderRadius: 999, fontFamily: MF.head, fontSize: 14, fontWeight: 800, whiteSpace: "nowrap",
-  cursor: busy ? "not-allowed" : "pointer", opacity: busy ? 0.6 : 1, width: full ? "100%" : undefined,
-  ...(kind === "primary" ? { border: "none", background: MC.green, color: "#fff", boxShadow: "0 2px 0 " + MC.greenDeep }
-    : kind === "danger" ? { border: "1.5px solid " + MC.claret + "55", background: MC.paper, color: MC.claret }
-    : kind === "quiet" ? { border: "1.5px solid " + MC.fawn, background: MC.paper, color: MC.mink }
-    : { border: "1.5px solid " + MC.green + "66", background: MC.paper, color: MC.greenDeep }),
-});
+type BtnKind = "primary" | "outline" | "danger" | "quiet";
+const btnClass = (kind: BtnKind) => "dy-ob-btn dy-ob-btn--" + kind;
 
 /**
  * The offer / claim card at the top of a thread (client redesign, feedback
@@ -95,6 +93,13 @@ const btn = (kind: "primary" | "outline" | "danger" | "quiet", busy: boolean, fu
  * must be answered by, a status pill, and the actions. Every action goes
  * through the claims API in the dashboard's handlers, so the system notice in
  * the thread and the live update to the other person keep working.
+ *
+ * Compact (client feedback): one row when the thread is wide enough, the
+ * details on the left (each line one line, cut with an ellipsis, the full text
+ * in a tooltip) and the buttons on the right; the decline / withdraw question
+ * and the counter form take the buttons' place there. A narrow thread (phones)
+ * puts the buttons under the details, in one row. Layout by the banner's own
+ * width (OfferBanner.css, container queries).
  *
  *   Offer or claim, viewer's turn:  Accept · Counter (not on a full-price claim
  *                                   to the seller) · Decline
@@ -166,24 +171,18 @@ function OfferBannerBody({
         : (role === "seller" ? "Your counter" : (fullPrice ? "Your claim" : "Your offer")))
       : receipt ? "Picked up" : pickupToday ? "Pickup today" : "Pickup pending";
 
-  // The amount line: the buyer sees the asking price struck through (read out
-  // as "asking price $580"); the seller sees "of your $580 listing".
-  const amountLine = (
-    <p style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", columnGap: 8, rowGap: 2, marginTop: 2 }}>
-      <span style={{ fontFamily: MF.head, fontSize: compact ? 24 : 28, fontWeight: 900, color: MC.ink, letterSpacing: "-0.02em", lineHeight: 1.1 }}>{money(claim.amount)}</span>
-      {claim.amount !== claim.listed && (role === "buyer" ? (
-        <span style={{ fontFamily: MF.body, fontSize: 14, fontWeight: 600, color: MC.mink }}>
-          <s aria-hidden="true">{money(claim.listed)}</s><span style={srOnly}>Asking price {money(claim.listed)}</span>
-          <span aria-hidden="true"> asking</span>
-        </span>
-      ) : (
-        <span style={{ fontFamily: MF.body, fontSize: 14, fontWeight: 600, color: MC.mink }}>of your {money(claim.listed)} listing</span>
-      ))}
-      {claim.amount === claim.listed && proposed && (
-        <span style={{ fontFamily: MF.body, fontSize: 14, fontWeight: 600, color: MC.mink }}>{role === "seller" ? "your full asking price" : "the full asking price"}</span>
-      )}
-    </p>
-  );
+  // What follows the amount: the buyer sees the asking price struck through
+  // (read out as "asking price $580"); the seller sees "of your $580 listing".
+  const amountNote = claim.amount !== claim.listed
+    ? (role === "buyer"
+      ? <span className="dy-ob-of"><s aria-hidden="true">{money(claim.listed)}</s><span style={srOnly}>Asking price {money(claim.listed)}</span><span aria-hidden="true"> asking</span></span>
+      : <span className="dy-ob-of">of your {money(claim.listed)} listing</span>)
+    : proposed
+      ? <span className="dy-ob-of">{role === "seller" ? "your full asking price" : "the full asking price"}</span>
+      : null;
+  const amountText = money(claim.amount) + (claim.amount !== claim.listed
+    ? (role === "buyer" ? ` (${money(claim.listed)} asking)` : ` of your ${money(claim.listed)} listing`)
+    : proposed ? (role === "seller" ? " your full asking price" : " the full asking price") : "");
 
   // The time line: when an offer expires or must be answered, or the pickup.
   const expiry = whenET(claim.expiresAt);
@@ -210,14 +209,7 @@ function OfferBannerBody({
         : (receipt ? "Mark the pickup complete." : "Coordinate pickup in this thread."))
       : null;
 
-  // ── Actions ────────────────────────────────────────────────────────────────
-  // Phones: full width under the details; Accept on its own row, the others
-  // side by side.
-  const row: CSSProperties = compact
-    ? { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, width: "100%" }
-    : { display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: 10 };
-  const wide: CSSProperties = compact ? { gridColumn: "1 / -1" } : {};
-
+  // ── Actions (on the right; under the details when the thread is narrow) ────
   let actions: ReactNode = null;
   if (proposed && mode === "counter") {
     // Empty or $0: Send counter is disabled and the hint says why (the
@@ -226,117 +218,117 @@ function OfferBannerBody({
     const hintId = errorId + "-hint";
     const describedBy = [error ? errorId : null, problem && !error ? hintId : null].filter(Boolean).join(" ") || undefined;
     actions = (
-      <form onSubmit={submitCounter} noValidate style={{ display: "flex", flexWrap: "wrap", alignItems: "flex-start", gap: 8, width: compact ? "100%" : undefined }}>
-        <div style={{ display: "flex", flexDirection: "column", gap: 4, flex: compact ? "1 1 100%" : undefined }}>
-          <label htmlFor={inputId} style={{ fontFamily: MF.head, fontSize: 11, fontWeight: 800, color: "#8A4B00", letterSpacing: "0.04em", textTransform: "uppercase" }}>{sellerCounter ? "Your new counter" : "Your counter"}</label>
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: "0 12px", minHeight: 44, borderRadius: 12, border: "1.5px solid " + (error ? MC.claret : MC.fawn), background: MC.paper }}>
-            <span aria-hidden="true" style={{ fontFamily: MF.head, fontSize: 16, fontWeight: 800, color: MC.ink }}>$</span>
-            <input
-              ref={inputRef}
-              id={inputId}
-              type="text"
-              inputMode="numeric"
-              autoComplete="off"
-              value={amount}
-              onChange={(e) => { setAmount(wholeAmountText(e.target.value)); if (error) setError(null); }}
-              onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); setMode("idle"); setError(null); } }}
-              placeholder={String(claim.amount)}
-              disabled={busy}
-              aria-invalid={!!error || undefined}
-              aria-describedby={describedBy}
-              style={{ width: compact ? "100%" : 96, border: "none", outline: "none", background: "transparent", fontFamily: MF.head, fontSize: 16, fontWeight: 700, color: MC.ink, padding: "8px 0" }}
-            />
-          </span>
-          {error && <p id={errorId} role="alert" style={{ fontFamily: MF.body, fontSize: 12, fontWeight: 600, color: MC.claret, maxWidth: 280 }}>{error}</p>}
-          {/* Polite live region, always present so it's announced when the
-              text appears; empty and out of the layout otherwise. */}
-          <p id={hintId} role="status" aria-live="polite" style={problem && !error ? { fontFamily: MF.body, fontSize: 12, fontWeight: 600, color: MC.mink, maxWidth: 280 } : srOnly}>
-            {problem && !error ? problem : ""}
-          </p>
-        </div>
-        <div style={compact ? { ...row, marginTop: 4 } : { display: "flex", gap: 8, alignSelf: "flex-end", marginBottom: error || problem ? 22 : 0 }}>
-          <button type="submit" disabled={busy || !!problem} aria-describedby={problem && !error ? hintId : undefined} style={btn("primary", busy || !!problem, compact)}>{sellerCounter ? "Change counter" : "Send counter"}</button>
-          <button type="button" disabled={busy} onClick={() => { setMode("idle"); setError(null); }} style={btn("quiet", busy, compact)}>Cancel</button>
-        </div>
+      <form onSubmit={submitCounter} noValidate className="dy-ob-counter">
+        <label htmlFor={inputId} className="dy-ob-counter-label">{sellerCounter ? "Your new counter" : "Your counter"}</label>
+        <span className="dy-ob-input" data-error={error ? "" : undefined}>
+          <span aria-hidden="true">$</span>
+          <input
+            ref={inputRef}
+            id={inputId}
+            type="text"
+            inputMode="numeric"
+            autoComplete="off"
+            value={amount}
+            onChange={(e) => { setAmount(wholeAmountText(e.target.value)); if (error) setError(null); }}
+            onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); setMode("idle"); setError(null); } }}
+            placeholder={String(claim.amount)}
+            disabled={busy}
+            aria-invalid={!!error || undefined}
+            aria-describedby={describedBy}
+          />
+        </span>
+        <span className="dy-ob-btns">
+          <button type="submit" disabled={busy || !!problem} aria-describedby={problem && !error ? hintId : undefined} className={btnClass("primary")}>{sellerCounter ? "Change counter" : "Send counter"}</button>
+          <button type="button" disabled={busy} onClick={() => { setMode("idle"); setError(null); }} className={btnClass("quiet")}>Cancel</button>
+        </span>
+        {error && <p id={errorId} role="alert" className="dy-ob-msg dy-ob-msg--error">{error}</p>}
+        {/* Polite live region, always present so it's announced when the
+            text appears; empty and out of the layout otherwise. */}
+        <p id={hintId} role="status" aria-live="polite" className={problem && !error ? "dy-ob-msg" : undefined} style={problem && !error ? undefined : srOnly}>
+          {problem && !error ? problem : ""}
+        </p>
       </form>
     );
   } else if ((proposed || waitlisted) && (mode === "confirm-decline" || mode === "confirm-withdraw")) {
+    // The question in place of the buttons: what's asked, in bold, then what
+    // happens (two lines at most; the whole sentence is read out and in the tooltip).
     const withdrawing = mode === "confirm-withdraw";
+    const [ask, consequence] = withdrawing
+      ? (waitlisted ? ["Leave the waitlist?", `${otherName} will see that you left.`]
+        : sellerCounter ? [`Withdraw your $${claim.amount} counter?`, `This closes the negotiation with ${otherName}: their offer is declined and they’re told. The item stays listed.`]
+        : [`Withdraw your $${claim.amount} ${kindWord}?`, `${otherName} will see that you withdrew it.`])
+      : (waitlisted ? [`Remove ${otherName} from the waitlist?`, `Their $${claim.amount} offer ends.`] : [`Decline this $${claim.amount} offer?`, "This ends the negotiation."]);
     actions = (
-      <div role="group" aria-label={withdrawing ? (waitlisted ? "Confirm leaving the waitlist" : sellerCounter ? "Confirm withdrawing your counter" : `Confirm withdrawing your ${kindWord}`) : (waitlisted ? "Confirm removing this buyer from the waitlist" : "Confirm declining this offer")} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: compact ? "stretch" : "flex-end", gap: 8, width: compact ? "100%" : undefined, maxWidth: compact ? undefined : 420 }}>
-        <p style={{ fontFamily: MF.body, fontSize: 13, fontWeight: 700, color: MC.ink, flexBasis: "100%" }}>
-          {withdrawing
-            ? (waitlisted ? `Leave the waitlist? ${otherName} will see that you left.`
-              : sellerCounter ? `Withdraw your $${claim.amount} counter? This closes the negotiation with ${otherName}: their offer is declined and they\u2019re told. The item stays listed.`
-              : `Withdraw your $${claim.amount} ${kindWord}? ${otherName} will see that you withdrew it.`)
-            : (waitlisted ? `Remove ${otherName} from the waitlist? Their $${claim.amount} offer ends.` : `Decline this $${claim.amount} offer? This ends the negotiation.`)}
+      <div role="group" aria-label={withdrawing ? (waitlisted ? "Confirm leaving the waitlist" : sellerCounter ? "Confirm withdrawing your counter" : `Confirm withdrawing your ${kindWord}`) : (waitlisted ? "Confirm removing this buyer from the waitlist" : "Confirm declining this offer")} className="dy-ob-confirm">
+        <p className="dy-ob-ask" title={ask + " " + consequence}>
+          <strong>{ask}</strong> <span>{consequence}</span>
         </p>
-        <div style={compact ? row : { display: "flex", gap: 8 }}>
-          <button ref={firstActionRef} type="button" disabled={busy} onClick={() => (withdrawing ? (sellerCounter ? (onWithdrawCounter ?? onDecline)() : onWithdraw?.()) : onDecline())} style={btn("danger", busy, compact)}>
+        <span className="dy-ob-btns">
+          <button ref={firstActionRef} type="button" disabled={busy} onClick={() => (withdrawing ? (sellerCounter ? (onWithdrawCounter ?? onDecline)() : onWithdraw?.()) : onDecline())} className={btnClass("danger")}>
             {withdrawing ? (waitlisted ? "Leave waitlist" : sellerCounter ? "Withdraw counter" : `Withdraw ${kindWord}`) : (waitlisted ? "Remove" : "Decline offer")}
           </button>
-          <button type="button" disabled={busy} onClick={() => setMode("idle")} style={btn("quiet", busy, compact)}>
+          <button type="button" disabled={busy} onClick={() => setMode("idle")} className={btnClass("quiet")}>
             {withdrawing ? (waitlisted ? "Stay on it" : sellerCounter ? "Keep counter" : `Keep ${kindWord}`) : (waitlisted ? "Keep them" : "Keep talking")}
           </button>
-        </div>
+        </span>
       </div>
     );
   } else if (waitlisted) {
     if (role === "buyer" && onWithdraw) {
-      actions = <div style={row}><button type="button" disabled={busy} onClick={() => setMode("confirm-withdraw")} style={{ ...btn("danger", busy, compact), ...wide }}>Leave waitlist</button></div>;
+      actions = <span className="dy-ob-btns"><button type="button" disabled={busy} onClick={() => setMode("confirm-withdraw")} className={btnClass("danger")}>Leave waitlist</button></span>;
     } else if (role === "seller") {
-      actions = <div style={row}><button type="button" disabled={busy} onClick={() => setMode("confirm-decline")} style={{ ...btn("danger", busy, compact), ...wide }}>Remove from waitlist</button></div>;
+      actions = <span className="dy-ob-btns"><button type="button" disabled={busy} onClick={() => setMode("confirm-decline")} className={btnClass("danger")}>Remove from waitlist</button></span>;
     }
   } else if (proposed && claim.myTurn) {
     actions = (
-      <div style={row}>
-        <button type="button" disabled={busy} onClick={onAccept} style={{ ...btn("primary", busy, compact), ...wide }}>
-          <CheckCircle size={17} aria-hidden="true" /> {fullPrice && role === "seller" ? "Accept claim" : "Accept Offer"}
+      <span className="dy-ob-btns">
+        <button type="button" disabled={busy} onClick={onAccept} className={btnClass("primary")}>
+          <CheckCircle size={16} aria-hidden="true" /> {fullPrice && role === "seller" ? "Accept claim" : "Accept Offer"}
         </button>
         {canCounter && (
-          <button type="button" disabled={busy} onClick={() => { setMode("counter"); setAmount(""); }} style={btn("outline", busy, compact)}>
-            <RefreshCw size={16} aria-hidden="true" /> Counter Offer
+          <button type="button" disabled={busy} onClick={() => { setMode("counter"); setAmount(""); }} className={btnClass("outline")}>
+            <RefreshCw size={15} aria-hidden="true" /> Counter Offer
           </button>
         )}
-        <button type="button" disabled={busy} onClick={() => setMode("confirm-decline")} style={{ ...btn("danger", busy, compact), ...(canCounter ? {} : wide) }}>Decline</button>
-      </div>
+        <button type="button" disabled={busy} onClick={() => setMode("confirm-decline")} className={btnClass("danger")}>Decline</button>
+      </span>
     );
   } else if (proposed) {
     actions = (
-      <div style={row}>
+      <span className="dy-ob-btns">
         {role === "buyer" && onWithdraw && (
-          <button type="button" disabled={busy} onClick={() => setMode("confirm-withdraw")} style={{ ...btn("danger", busy, compact), ...wide }}>
-            <RotateCcw size={16} aria-hidden="true" /> Withdraw {kindWord}
+          <button type="button" disabled={busy} onClick={() => setMode("confirm-withdraw")} className={btnClass("danger")}>
+            <RotateCcw size={15} aria-hidden="true" /> Withdraw {kindWord}
           </button>
         )}
         {role === "seller" && (
           <>
-            <button type="button" disabled={busy} onClick={() => setMode("confirm-withdraw")} style={btn("danger", busy, compact)}>
-              <RotateCcw size={16} aria-hidden="true" /> Withdraw counter
+            <button type="button" disabled={busy} onClick={() => setMode("confirm-withdraw")} className={btnClass("danger")}>
+              <RotateCcw size={15} aria-hidden="true" /> Withdraw counter
             </button>
             {/* The counter form, starting from the current counter (as My items). */}
-            <button type="button" disabled={busy} onClick={() => { setMode("counter"); setAmount(String(claim.amount)); }} style={btn("outline", busy, compact)}>
-              <RefreshCw size={16} aria-hidden="true" /> Change counter
+            <button type="button" disabled={busy} onClick={() => { setMode("counter"); setAmount(String(claim.amount)); }} className={btnClass("outline")}>
+              <RefreshCw size={15} aria-hidden="true" /> Change counter
             </button>
           </>
         )}
-      </div>
+      </span>
     );
   } else if (accepted && role === "buyer") {
     actions = receipt ? null : (
-      <div style={row}>
-        <button type="button" disabled={busy} onClick={onConfirmReceipt} style={{ ...btn("primary", busy, compact), ...wide }}>
-          <CheckCircle size={17} aria-hidden="true" /> Confirm pickup
+      <span className="dy-ob-btns">
+        <button type="button" disabled={busy} onClick={onConfirmReceipt} className={btnClass("primary")}>
+          <CheckCircle size={16} aria-hidden="true" /> Confirm pickup
         </button>
-      </div>
+      </span>
     );
   } else if (accepted) {
     actions = (
-      <div style={row}>
-        <button type="button" disabled={busy} onClick={onMarkPickedUp} style={{ ...btn("primary", busy, compact), ...wide }}>
-          <Check size={17} strokeWidth={3} aria-hidden="true" /> Mark picked up
+      <span className="dy-ob-btns">
+        <button type="button" disabled={busy} onClick={onMarkPickedUp} className={btnClass("primary")}>
+          <Check size={16} strokeWidth={3} aria-hidden="true" /> Mark picked up
         </button>
-      </div>
+      </span>
     );
   }
 
@@ -346,32 +338,34 @@ function OfferBannerBody({
       data-offer-banner=""
       aria-labelledby={titleId}
       aria-busy={busy || undefined}
-      style={{ padding: compact ? "14px 14px 16px" : "16px 20px", background: PEACH, borderBottom: "1px solid " + MC.amber + "40", flexShrink: 0 }}
+      className={"dy-ob" + (compact ? " dy-ob--compact" : "") + (busy ? " dy-ob--busy" : "")}
+      style={TOKENS}
     >
-      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: compact ? 14 : 16 }}>
-        <div style={{ display: "flex", alignItems: "flex-start", gap: compact ? 12 : 16, minWidth: 0, flex: "1 1 300px" }}>
-          <span aria-hidden="true" style={{ width: compact ? 48 : 60, height: compact ? 48 : 60, borderRadius: 14, background: MC.paper, border: "1px solid " + MC.amber + "40", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-            <TileIcon size={compact ? 22 : 26} strokeWidth={2} style={{ color: accepted ? MC.greenDeep : MC.orange }} />
-          </span>
-          <div style={{ minWidth: 0 }}>
-            <h3 id={titleId} style={{ fontFamily: MF.head, fontSize: 16, fontWeight: 900, color: MC.ink, letterSpacing: "-0.01em" }}>{title}</h3>
-            {amountLine}
-            {timeLine && (
-              <p style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 4, fontFamily: MF.body, fontSize: 13, fontWeight: 600, color: MC.mink }}>
-                <timeLine.icon size={14} aria-hidden="true" style={{ flexShrink: 0 }} /> <span>{timeLine.text}</span>
-              </p>
-            )}
-            {pill && (
-              <p style={{ marginTop: 8 }}>
-                <span style={{ display: "inline-flex", alignItems: "center", gap: 6, maxWidth: "100%", padding: "5px 12px", borderRadius: 999, background: pill.tone.bg, color: pill.tone.color, fontFamily: MF.head, fontSize: 12.5, fontWeight: 800, lineHeight: 1.35 }}>
-                  <pill.icon size={14} aria-hidden="true" style={{ flexShrink: 0 }} /> <span>{pill.text}</span>
-                </span>
-              </p>
-            )}
-            {note && <p style={{ marginTop: 6, fontFamily: MF.body, fontSize: 12.5, fontWeight: 600, color: MC.mink, lineHeight: 1.45 }}>{note}</p>}
+      <div className="dy-ob-row">
+        <span aria-hidden="true" className={"dy-ob-tile" + (accepted ? " dy-ob-tile--done" : "")}>
+          <TileIcon size={20} strokeWidth={2} />
+        </span>
+        <div className="dy-ob-info">
+          {/* Title and amount on one line. */}
+          <div className="dy-ob-line1" title={title + " · " + amountText}>
+            <h3 id={titleId} className="dy-ob-title">{title}</h3>
+            <p className="dy-ob-amount"><span className="dy-ob-money">{money(claim.amount)}</span>{amountNote}</p>
           </div>
+          {timeLine && (
+            <p className="dy-ob-line" title={timeLine.text}>
+              <timeLine.icon size={13} aria-hidden="true" /> <span className="dy-ob-ell">{timeLine.text}</span>
+            </p>
+          )}
+          {pill && (
+            <p className="dy-ob-pillrow">
+              <span className="dy-ob-pill" title={pill.text} style={{ background: pill.tone.bg, color: pill.tone.color }}>
+                <pill.icon size={13} aria-hidden="true" /> <span className="dy-ob-ell">{pill.text}</span>
+              </span>
+            </p>
+          )}
+          {note && <p className="dy-ob-line dy-ob-note" title={note}><span className="dy-ob-ell">{note}</span></p>}
         </div>
-        {actions}
+        {actions && <div className="dy-ob-actions">{actions}</div>}
       </div>
     </section>
   );

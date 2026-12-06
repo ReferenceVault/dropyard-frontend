@@ -2,8 +2,8 @@
 // Overview's state rules and attention order (components/seller-overview/
 // overviewState.ts), at every boundary. Times are real Toronto instants for
 // the Drop of Sat 28 Nov 2026 (EST, UTC-5): preview Thu 26 Nov 00:00, live
-// Sat 28 Nov 08:00, close Sun 29 Nov 19:00, after until Tue 1 Dec 00:00,
-// capped at Thu 3 Dec 00:00. The previous Drop closed Sun 22 Nov 19:00.
+// Sat 28 Nov 08:00, close Sun 29 Nov 19:00, after until Mon 30 Nov 18:00.
+// The previous Drop closed Sun 22 Nov 19:00 (after until Mon 23 Nov 18:00).
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -12,11 +12,11 @@ import { overviewState, buildAttention, CLOSING_WINDOW_MS } from "../components/
 const ms = (iso) => Date.parse(iso);
 const current = (extra = {}) => ({
   id: "drop-28", previewStart: "2026-11-26T05:00:00.000Z", liveStart: "2026-11-28T13:00:00.000Z", closedStart: "2026-11-30T00:00:00.000Z",
-  afterUntil: "2026-12-01T05:00:00.000Z", afterCap: "2026-12-03T05:00:00.000Z", hadActivity: true, openPickups: 0, ...extra,
+  afterUntil: "2026-11-30T23:00:00.000Z", hadActivity: true, ...extra,
 });
 const closed = (extra = {}) => ({
   id: "drop-21", previewStart: "2026-11-19T05:00:00.000Z", liveStart: "2026-11-21T13:00:00.000Z", closedStart: "2026-11-23T00:00:00.000Z",
-  afterUntil: "2026-11-24T05:00:00.000Z", afterCap: "2026-11-26T05:00:00.000Z", hadActivity: true, openPickups: 0, ...extra,
+  afterUntil: "2026-11-23T23:00:00.000Z", hadActivity: true, ...extra,
 });
 const at = (iso, deltaMs = 0) => ms(iso) + deltaMs;
 const state = (now, cur = current(), cl = closed()) => overviewState(now, { current: cur, closed: cl });
@@ -40,34 +40,32 @@ test("DURING: closing in the last 3 hours, up to the close", () => {
   assert.deepEqual([last.state, last.closing, last.changesAt], ["during", true, close]);
 });
 
-test("AFTER from the close through Monday, for a seller who took part", () => {
-  const close = ms("2026-11-30T00:00:00.000Z"), until = ms("2026-12-01T05:00:00.000Z");
+test("AFTER from Sunday 7:00 PM to Monday 6:00 PM, to the second", () => {
+  const close = ms("2026-11-30T00:00:00.000Z"), until = ms("2026-11-30T23:00:00.000Z");
+  assert.equal(state(close - 1000).state, "during", "Sun 6:59:59 PM");
   const s = state(close);
-  assert.deepEqual([s.state, s.afterDrop, s.changesAt], ["after", "current", until], "uses this week's Drop before any refetch");
-  assert.equal(state(until - 1).state, "after");
-  assert.equal(state(until).state, "before", "Tuesday 00:00, no open pickups");
+  assert.deepEqual([s.state, s.afterDrop, s.tookPart, s.changesAt], ["after", "current", true, until], "Sun 7:00 PM, this week's Drop before any refetch");
+  assert.equal(state(until - 1000).state, "after", "Mon 5:59:59 PM");
+  assert.equal(state(until).state, "before", "Mon 6:00 PM");
+  // By then the endpoint's current Drop is the next one: its preview days are the next change.
+  const nextWeek = current({ previewStart: "2026-12-03T05:00:00.000Z", liveStart: "2026-12-05T13:00:00.000Z", closedStart: "2026-12-07T00:00:00.000Z", afterUntil: "2026-12-07T23:00:00.000Z" });
+  assert.deepEqual([state(until, nextWeek, current()).state, state(until, nextWeek, current()).changesAt], ["before", ms("2026-12-03T05:00:00.000Z")]);
 });
 
-test("AFTER extends while pickups from that Drop are open, capped at Thursday 00:00", () => {
-  const until = ms("2026-12-01T05:00:00.000Z"), cap = ms("2026-12-03T05:00:00.000Z");
-  const cur = current({ openPickups: 2 });
-  assert.deepEqual([state(until, cur).state, state(until, cur).changesAt], ["after", cap]);
-  assert.equal(state(cap - 1, cur).state, "after");
-  assert.equal(state(cap, cur).state, "before");
-});
-
-test("a seller with nothing in the last Drop goes straight to BEFORE", () => {
+test("AFTER for every seller: one with nothing in the Drop gets the simple version", () => {
   const close = ms("2026-11-30T00:00:00.000Z");
-  assert.equal(state(close, current({ hadActivity: false, openPickups: 0 })).state, "before");
-  // Last week's Drop, from Monday: the endpoint's "closed" Drop applies.
-  assert.equal(state(at("2026-11-23T12:00:00.000Z"), current(), closed({ hadActivity: false })).state, "before");
+  const s = state(close, current({ hadActivity: false }));
+  assert.deepEqual([s.state, s.tookPart], ["after", false]);
+  // Last week's Drop, on Monday: the endpoint's "closed" Drop applies.
+  const mon = state(at("2026-11-23T12:00:00.000Z"), current(), closed({ hadActivity: false }));
+  assert.deepEqual([mon.state, mon.afterDrop, mon.tookPart], ["after", "closed", false]);
 });
 
-test("last week's Drop: AFTER on Monday (and Tuesday with open pickups), BEFORE from Thursday", () => {
+test("last week's Drop: AFTER until Monday 6:00 PM, open pickups don't extend it", () => {
   assert.deepEqual([state(at("2026-11-23T12:00:00.000Z")).state, state(at("2026-11-23T12:00:00.000Z")).afterDrop], ["after", "closed"]);
-  assert.equal(state(at("2026-11-24T05:00:00.000Z")).state, "before");
-  assert.equal(state(at("2026-11-25T12:00:00.000Z"), current(), closed({ openPickups: 1 })).state, "after");
-  assert.equal(state(at("2026-11-26T05:00:00.000Z"), current(), closed({ openPickups: 1 })).state, "before", "Thursday 00:00: the preview days");
+  assert.equal(state(at("2026-11-23T23:00:00.000Z", -1000)).state, "after");
+  assert.equal(state(at("2026-11-23T23:00:00.000Z")).state, "before");
+  assert.equal(state(at("2026-11-24T12:00:00.000Z"), current(), closed({ openPickups: 3 })).state, "before", "Tuesday: before, pickups or not");
 });
 
 const data = (extra = {}) => ({

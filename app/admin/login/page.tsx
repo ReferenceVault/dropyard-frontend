@@ -221,7 +221,7 @@ export default function AdminLoginPage() {
 
           {/* Footer */}
           <p className="mt-4 text-center text-[11px] text-slate-400">
-            © 2026 DropYard Inc. ·{" "}
+            © 2026 DropYard Marketplace Inc. ·{" "}
             <a href="/join" className="text-slate-600 font-semibold hover:underline">
               Buyer / Seller sign in
             </a>
