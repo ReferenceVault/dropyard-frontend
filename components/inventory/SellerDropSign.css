@@ -1,9 +1,9 @@
 /* ────────────────────────────────────────────────────────────────────────
    The seller's My items sign (SellerDropSign.jsx). Everything that makes it
-   a cardboard sign (texture, tape, Caveat title, stickers, dashed divider,
-   the dark price tag) is the buyer sign's own .dy-kraft-* styles in
-   app/globals.css; this file only lays it out for the seller's column:
-   straight (no tilt), full width, the seller's lines between the countdown
+   a cardboard sign (level board, its size, tape, Caveat title, stickers,
+   dashed divider, the dark price tag) is the buyer sign's own .dy-kraft-*
+   styles in components/kraft/KraftSign.css; this file only lays it out for
+   the seller's column: full width, the seller's lines between the countdown
    and the tag, and the closing-time price tools. Container queries, so the
    layout follows the content column (beside the sidebar), not the window.
    Colours, all WCAG AA on the board's darkest stripe (≈#D9B887):
@@ -11,14 +11,10 @@
    ──────────────────────────────────────────────────────────────────────── */
 
 /* The top margin leaves the tape room above the board (off the tab bar's line). */
-.dy-sds { container-type: inline-size; max-width: none; margin: 10px 0 18px; transform: none; }
-/* The tape stays on the board's corners, inside the column. */
-.dy-sds::before { left: -6px; }
-.dy-sds::after { right: -6px; }
+.dy-sds { container-type: inline-size; max-width: none; margin: 10px 0 18px; }
 
-.dy-sds .dy-sds__board { flex-wrap: nowrap; gap: 18px 22px; min-height: 96px; padding: 16px 16px 16px 28px; }
+.dy-sds .dy-sds__board { flex-wrap: nowrap; gap: 18px 22px; }
 .dy-sds .dy-sds__clock { display: flex; align-items: center; gap: 16px; flex: none; }
-.dy-sds .dy-sds__hand { font-size: 26px; }
 /* Basis 0: the lines take the room that's left, so they never push the tag
    onto a new row (the board wraps when the price tools are shown). */
 .dy-sds .dy-sds__text { flex: 1 1 0; min-width: 0; gap: 3px; padding-left: 22px; border-left: 2px dashed rgba(90, 55, 15, 0.3); }

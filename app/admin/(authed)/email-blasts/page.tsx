@@ -4,6 +4,11 @@
 // Lists subscribers, lets an admin compose + preview + send an email blast
 // to every active early-access subscriber. Send is two-step (preview + confirm
 // modal) per the safety guardrails chosen in the spec.
+// Blasts count toward the daily email cap (shared with alert emails and Drop
+// reminders; blasts may fill the day up to the cap minus 20). Before sending,
+// the page shows how many subscribers fit in today's allowance and whether
+// the rest go out at 6:00 AM Toronto tomorrow or are skipped because the Drop
+// opens first (GET /api/admin/email-blasts/plan).
 
 import React, { useCallback, useEffect, useState } from "react";
 import { Mail, Loader2, Send, X, RefreshCw, Eye, CheckCircle2, AlertCircle } from "lucide-react";
@@ -16,6 +21,30 @@ interface Subscriber {
   source:          string;
   subscribedAt:    string;
   unsubscribedAt?: string | null;
+}
+
+interface BlastPlan {
+  recipients:  number;
+  fitToday:    number;
+  deferred:    number;
+  skipped:     number;
+  deferUntil:  string | null;
+  dropOpensAt: string | null;
+  allowance:   { cap: number; limit: number; usedToday: number; remaining: number };
+}
+
+// "Sat 8:00 a.m." in Toronto time, like every Drop time.
+const torontoWhen = (iso: string) =>
+  new Date(iso).toLocaleString("en-CA", { timeZone: "America/Toronto", weekday: "short", hour: "numeric", minute: "2-digit" });
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** One sentence: what happens to each subscriber if the blast is sent now. */
+function planText(p: BlastPlan): string {
+  if (p.recipients === 0) return "No active subscribers.";
+  if (p.fitToday === p.recipients) return `All ${plural(p.recipients, "subscriber")} fit in today's email allowance (${p.allowance.remaining} left).`;
+  const now = p.fitToday > 0 ? `${plural(p.fitToday, "subscriber")} fit in today's email allowance` : "Today's email allowance is used up";
+  if (p.deferred > 0) return `${now}; the other ${p.deferred} will be sent ${p.deferUntil ? torontoWhen(p.deferUntil) : "tomorrow"} (Toronto time).`;
+  return `${now}; the other ${p.skipped} will be skipped, because the Drop opens${p.dropOpensAt ? " " + torontoWhen(p.dropOpensAt) : ""} before tomorrow's sends.`;
 }
 
 interface BlastHistoryItem {
@@ -41,6 +70,17 @@ export default function EmailBlastsPage() {
   const [sending, setSending]               = useState(false);
   const [sendResult, setSendResult]         = useState<string | null>(null);
   const [sendError, setSendError]           = useState<string | null>(null);
+  const [plan, setPlan]                     = useState<BlastPlan | null>(null);
+
+  // Today's allowance can change (alert emails, reminders), so it's read
+  // again when the confirm dialog opens.
+  const loadPlan = useCallback(async () => {
+    try {
+      setPlan(await apiRequest<BlastPlan>("/api/admin/email-blasts/plan"));
+    } catch {
+      setPlan(null);
+    }
+  }, []);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -56,7 +96,8 @@ export default function EmailBlastsPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+    void loadPlan();
+  }, [loadPlan]);
   useEffect(() => { refresh(); }, [refresh]);
 
   async function loadPreview() {
@@ -81,11 +122,15 @@ export default function EmailBlastsPage() {
     setSending(true);
     setSendError(null);
     try {
-      const resp = await apiRequest<{ ok: boolean; sent: number; failures: number; sentAt: string }>("/api/admin/email-blasts/send", {
+      const resp = await apiRequest<{ ok: boolean; sent: number; failures: number; sentAt: string; deferred: number; skipped: number; deferUntil: string | null }>("/api/admin/email-blasts/send", {
         method: "POST",
         body:   JSON.stringify({ subject }),
       });
-      setSendResult(`Sent to ${resp.sent} subscriber${resp.sent === 1 ? "" : "s"}${resp.failures > 0 ? ` (${resp.failures} failed)` : ""}.`);
+      const later = [
+        resp.deferred > 0 ? `${resp.deferred} more will be sent ${resp.deferUntil ? torontoWhen(resp.deferUntil) : "tomorrow"} (daily email limit)` : "",
+        resp.skipped > 0 ? `${resp.skipped} skipped (daily email limit; the Drop opens first)` : "",
+      ].filter(Boolean).join("; ");
+      setSendResult(`Sent to ${plural(resp.sent, "subscriber")}${resp.failures > 0 ? ` (${resp.failures} failed)` : ""}.${later ? " " + later + "." : ""}`);
       setConfirmOpen(false);
       setPreviewHtml(null);
       await refresh();
@@ -153,7 +198,7 @@ export default function EmailBlastsPage() {
               Preview
             </button>
             <button
-              onClick={() => setConfirmOpen(true)}
+              onClick={() => { setConfirmOpen(true); void loadPlan(); }}
               disabled={!previewHtml || active === 0}
               title={!previewHtml ? "Preview first" : active === 0 ? "No active subscribers" : ""}
               className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[13px] font-bold px-5 py-2 transition disabled:opacity-50 disabled:cursor-not-allowed"
@@ -165,6 +210,11 @@ export default function EmailBlastsPage() {
               <span className="text-[12px] text-slate-500">Including {previewItemCount} live item{previewItemCount === 1 ? "" : "s"}.</span>
             )}
           </div>
+          {plan && (
+            <p className={"text-[12px] font-medium " + (plan.fitToday < plan.recipients ? "text-amber-800" : "text-slate-500")}>
+              {planText(plan)}
+            </p>
+          )}
 
           {sendError && (
             <div className="rounded-lg bg-rose-50 border border-rose-200 px-3 py-2 flex items-center gap-2">
@@ -240,6 +290,11 @@ export default function EmailBlastsPage() {
             <p className="text-[13px] text-slate-600 leading-relaxed mb-5">
               This will email <span className="font-bold text-slate-900">{active} active subscriber{active === 1 ? "" : "s"}</span> with the subject <span className="font-semibold">&ldquo;{subject || "(default)"}&rdquo;</span>. This cannot be undone.
             </p>
+            {plan && plan.fitToday < plan.recipients && (
+              <p className="text-[13px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 leading-relaxed mb-5">
+                {planText(plan)}
+              </p>
+            )}
             <div className="flex justify-end gap-2">
               <button
                 disabled={sending}
