@@ -45,6 +45,8 @@ interface PublicItem {
   photos: string[];
   status: string;
   placement: string;
+  /** Where it sits in the Drop cycle right now (the API's dropPlacement). */
+  dropPlacement?: string | null;
   seller?: { id: string; name: string; neighborhood: string | null; zone: string | null; avatar?: ResolvedAvatar | null } | null;
 }
 
@@ -142,7 +144,10 @@ export default async function PublicItemPage({ params }: { params: Promise<{ id:
 
         {/* Details */}
         <div>
-          {item.placement === "SHELF" && !isTaken && (
+          {/* The shared rule (lib/dropPlacement.ts on the API): a Shelf item
+              is in the live pool while a Drop is open, so it isn't
+              "On the Shelf" then. Older API: the placement column. */}
+          {(item.dropPlacement ? item.dropPlacement === "shelf" : item.placement === "SHELF") && !isTaken && (
             <span className="inline-flex items-center rounded-full bg-amber-50 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-amber-700 ring-1 ring-amber-200">
               On the Shelf
             </span>

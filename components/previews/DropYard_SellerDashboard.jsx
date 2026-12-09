@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useMemo, useCallback, useId } from "react";
+import { Fragment, useState, useEffect, useRef, useMemo, useCallback, useId } from "react";
 import Link from "next/link";
 import { apiRequest, uploadItemPhoto } from "@/lib/api";
 import { wholeAmountText, decimalAmountText, offerAmountProblem } from "@/lib/amountInput";
@@ -3146,8 +3146,9 @@ function adaptSellerItem(api) {
   };
 }
 
-// My items filter chips. scroll=false: they wrap. scroll=true (phones): one
-// row that scrolls sideways, with the chips fading out at whichever edge has
+// My items filter chips. scroll=false: they wrap. scroll=true (My items'
+// filters, at every width: client feedback, Dec 2026): one row that never
+// wraps and scrolls sideways when it doesn't fit, with the chips fading out at whichever edge has
 // more of them, and the selected chip brought into view when it changes. The
 // fade is a mask on the row, set straight on the element as it scrolls (no
 // re-render per scroll event).
@@ -3205,7 +3206,7 @@ function ChipScrollRow({ scroll, selectedKey, ariaLabel, children }) {
       style={scroll
         // The padding leaves room for the chips' focus ring inside the
         // scrolling box; the negative margin keeps the row where it was.
-        ? { position: "relative", display: "flex", gap: 6, flexWrap: "nowrap", overflowX: "auto", overflowY: "hidden", scrollbarWidth: "none", overscrollBehaviorX: "contain", padding: "5px 5px", margin: "-5px -5px 7px" }
+        ? { position: "relative", display: "flex", gap: 5, flexWrap: "nowrap", overflowX: "auto", overflowY: "hidden", scrollbarWidth: "none", overscrollBehaviorX: "contain", padding: "5px 5px", margin: "-5px -5px 7px" }
         : { position: "relative", display: "flex", gap: 6, marginBottom: 12, flexWrap: "wrap" }}
     >
       {children}
@@ -3430,23 +3431,24 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
   // The client's order (feedback point 3): what needs the seller first, then
   // what's selling, then what's waiting, then drafts. Live in Drop (only while
   // the Drop is live, when Shelf and queued items are all in it) sits next to
-  // Needs your action; Sold (only when there is one) comes last. The ids are
+  // Needs action; Sold (only when there is one) comes last. The ids are
   // the addresses (?filter=…), unchanged, so old links and bell entries land
   // on the same filters.
   // From last Drop: what was in the last live Drop's pool (fromLastDrop, the
-  // backend's rule for the Overview's Post-Drop Listings). Offered in the
-  // after window, or when a link opened it. Completed sales are in History.
+  // backend's rule for the Overview's Post-Drop Listings). Not in the row
+  // (client feedback, Dec 2026): only the Overview's "See all" opens it, and
+  // then it shows as a single active tag with an × that goes back to All.
+  // Completed sales are in History.
   const allFilters = [
     { id: "all",     label: "All" },
-    { id: "lastdrop", label: "From last Drop" },
-    { id: "action",  label: "Needs your action" },
+    { id: "action",  label: "Needs action" },
     { id: "live",    label: "Live in Drop" },
     { id: "shelf",   label: "On the Shelf" },
     { id: "queued",  label: "Queued for Drop" },
     { id: "pickups", label: "Awaiting pickup" },
     { id: "draft",   label: "Drafts" },
     { id: "sold",    label: "Sold" },
-  ].filter(f => (f.id !== "live" || dropIsLive) && (f.id !== "sold" || items.some(i => lifecycleOf(i) === "sold")) && (f.id !== "lastdrop" || afterWindow || filter === "lastdrop"));
+  ].filter(f => (f.id !== "live" || dropIsLive) && (f.id !== "sold" || items.some(i => lifecycleOf(i) === "sold")));
 
   const counts = {
     // All is what's still for sale or in progress: items sold elsewhere are
@@ -3979,11 +3981,17 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
         </div>
       )}
 
-      {/* Filter tabs: wrap on larger screens; one sideways-scrolling row on
-          phones (see ChipScrollRow). */}
-      <ChipScrollRow scroll={width < 640} selectedKey={filter} ariaLabel="Filter items">
+      {/* Filter tabs: always one line; where they don't fit, the row scrolls
+          sideways (see ChipScrollRow). From last Drop only while it's on,
+          after All, with an × back to All. */}
+      <ChipScrollRow scroll selectedKey={filter} ariaLabel="Filter items">
         {allFilters.map(f => (
-          <FilterTag key={f.id} label={f.label} count={counts[f.id]} selected={filter === f.id} urgent={f.id === "action"} onSelect={() => setFilter(f.id)}/>
+          <Fragment key={f.id}>
+            <FilterTag label={f.label} count={counts[f.id]} selected={filter === f.id} urgent={f.id === "action"} onSelect={() => setFilter(f.id)}/>
+            {f.id === "all" && filter === "lastdrop" && (
+              <FilterTag label="From last Drop" count={counts.lastdrop} selected clearable onSelect={() => setFilter("all")}/>
+            )}
+          </Fragment>
         ))}
       </ChipScrollRow>
 
@@ -4482,7 +4490,11 @@ const ROW_PILL = { display: "inline-flex", alignItems: "center", gap: 5, fontFam
 // The client's redesign of the seller's claim cards: a cream header strip
 // (status, a plain-language line, the step tracker), then the photo, title
 // and buyer, a paper price tag and the actions. Parts and styles:
-// components/inventory/ClaimCardParts.tsx and .dy-cc-* in globals.css.
+// components/inventory/ClaimCardParts.tsx and .dy-cc-* in ClaimCard.css.
+// The header is one row (status, steps); the plain-language sentence is the
+// status label's tooltip, and the time goes on the grey line under the title
+// ("Offer from Anthony Annan · 4 min ago"). Each step also has a short label
+// without the name ("Offered $300"), used when the full ones don't fit.
 //
 // OfferCard: a listed item with open offers (Needs your action). The
 // best offer is the card (highest amount, then earliest); "+N more offers"
@@ -4512,7 +4524,7 @@ function sortOpenOffers(claims) {
 }
 const firstNameOf = (name) => String(name || "Buyer").trim().split(/\s+/)[0] || "Buyer";
 const moneyText = (n) => (n === 0 ? "Free" : "$" + n);
-// "4 min ago", "2 hours ago", "yesterday" (the header's plain-language line).
+// "4 min ago", "2 hours ago", "yesterday" (the grey line and the tooltip).
 function agoText(iso) {
   if (!iso) return "";
   const ms = Date.now() - new Date(iso).getTime();
@@ -4540,16 +4552,22 @@ function claimHistory(c, sellerSetLast) {
   return out;
 }
 // The done steps for a history, at most three: the first, "N more counters",
-// the last.
+// the last. Each with its short form, without the buyer's name.
 function historySteps(hist, who, listed) {
   const labels = hist.map((h, i) => {
-    if (h.by === "seller") return "You countered " + moneyText(h.amount);
-    if (h.amount == null) return who + " made an offer";
-    if (i === 0) return h.amount === 0 ? who + " claimed it" : (h.amount === listed ? who + " claimed " : who + " offered ") + moneyText(h.amount);
-    return (h.by === "buyer" ? who + " countered " : "Countered at ") + moneyText(h.amount);
+    if (h.by === "seller") return { label: "You countered " + moneyText(h.amount) };
+    if (h.amount == null) return { label: who + " made an offer", short: "Offer made" };
+    if (i === 0) {
+      if (h.amount === 0) return { label: who + " claimed it", short: "Claimed it" };
+      const verb = h.amount === listed ? "claimed " : "offered ";
+      return { label: who + " " + verb + moneyText(h.amount), short: verb[0].toUpperCase() + verb.slice(1) + moneyText(h.amount) };
+    }
+    return h.by === "buyer"
+      ? { label: who + " countered " + moneyText(h.amount), short: "Countered " + moneyText(h.amount) }
+      : { label: "Countered at " + moneyText(h.amount) };
   });
-  const shown = labels.length > 3 ? [labels[0], (labels.length - 2) + " more counters", labels[labels.length - 1]] : labels;
-  return shown.map(label => ({ label, state: "done" }));
+  const shown = labels.length > 3 ? [labels[0], { label: (labels.length - 2) + " more counters" }, labels[labels.length - 1]] : labels;
+  return shown.map(l => ({ ...l, state: "done" }));
 }
 const lastSetAt = (c) => {
   const h = Array.isArray(c.history) ? c.history : [];
@@ -4570,12 +4588,12 @@ function offerCardContent(c, listed) {
   const ago = agoText(lastSetAt(c));
   const sent = ago ? ", sent " + ago : "";
   const prev = (by) => { for (let i = hist.length - 2; i >= 0; i--) if (hist[i].by === by && hist[i].amount != null) return hist[i].amount; return null; };
-  // Short labels, so the steps fit on one line (the status line says the rest).
-  const turn = c.sellerCountered ? who + " decides" : "Your decision";
+  // Short labels, so the steps fit on one line (the tooltip says the rest).
+  const turn = c.sellerCountered ? { label: who + " decides", short: "Their decision" } : { label: "Your decision" };
   const done = historySteps(hist, who, listed);
   // After a back-and-forth (three steps already) the last "Pickup" step goes,
   // so the row still fits on one line.
-  const steps = [...done, { label: turn, state: "current" }, ...(done.length < 3 ? [{ label: "Pickup", state: "todo" }] : [])];
+  const steps = [...done, { ...turn, state: "current" }, ...(done.length < 3 ? [{ label: "Pickup", state: "todo" }] : [])];
   const byPhase = {
     offer:   { status: "Offer from " + who,  line: "$" + (listed - c.amount) + " under your asking price" + sent, label: who + "’s offer:" },
     full:    { status: "Claim from " + who,  line: "Full asking price" + sent, label: who + "’s claim:", note: "Full price" },
@@ -4583,7 +4601,7 @@ function offerCardContent(c, listed) {
     back:    { status: who + " countered",   line: (prev("seller") != null ? who + " countered your " + moneyText(prev("seller")) : who + " countered") + (ago ? ", " + ago : ""), label: who + "’s counter:", note: prev("seller") != null ? "You: " + moneyText(prev("seller")) : null },
     waiting: { status: "Waiting for " + who, line: "Your counter-offer" + sent, label: "Your counter:", note: prev("buyer") != null ? who + ": " + moneyText(prev("buyer")) : null },
   }[phase];
-  return { who, phase, steps, ...byPhase, strike: c.amount !== listed ? moneyText(listed) : null };
+  return { who, phase, steps, ago, ...byPhase, strike: c.amount !== listed ? moneyText(listed) : null };
 }
 
 function OfferCard({ item, busyId = null, onOpen = null, menuActions = [], onAccept, onDecline, onCounter, onWithdraw, onMessage = null }) {
@@ -4696,7 +4714,7 @@ function OfferCard({ item, busyId = null, onOpen = null, menuActions = [], onAcc
   return (
     <ClaimCardFrame
       ariaLabel={item.t + ": " + (awaitingCount > 0 ? awaitingCount + " offer" + (awaitingCount === 1 ? "" : "s") + " to review" : "waiting for the buyer")}
-      status={view.status} line={view.line} steps={view.steps}>
+      status={view.status} detail={view.line} steps={view.steps}>
       <div className="dy-cc-body" style={{ opacity: busyId === primary.id ? 0.7 : 1 }}>
         <button type="button" tabIndex={-1} aria-hidden="true" onClick={() => onOpen && onOpen(item)} className="dy-cc-thumb">
           {photo ? <img src={photo} alt=""/> : <span>{item.e}</span>}
@@ -4704,9 +4722,9 @@ function OfferCard({ item, busyId = null, onOpen = null, menuActions = [], onAcc
         <div className="dy-cc-info">
           <button type="button" onClick={() => onOpen && onOpen(item)} title={item.t} className="dy-cc-title dy-row-name">{item.t}</button>
           <p className="dy-cc-meta dy-cc-meta--chips">
-            <span title={(view.phase === "full" ? "Claim from " : "Offer from ") + primary.buyer}>
+            <span title={(view.phase === "full" ? "Claim from " : "Offer from ") + primary.buyer + (view.ago ? " · " + view.ago : "")}>
               <UserAvatar avatar={primary.buyerAvatar} name={primary.buyer} size={22} decorative initialsBg={avatarBg(primary.buyer)} fontFamily={F.head} fontSize={9}/>
-              <span className="dy-cc-ell">{(view.phase === "full" ? "Claim from " : "Offer from ") + primary.buyer}</span>
+              <span className="dy-cc-ell">{(view.phase === "full" ? "Claim from " : "Offer from ") + primary.buyer + (view.ago ? " · " + view.ago : "")}</span>
             </span>
             {others.length > 0 && (
               <button type="button" onClick={() => setExpanded(x => !x)} aria-expanded={expanded} aria-controls={listId} className="dy-cc-more-btn">
@@ -4800,14 +4818,16 @@ function PickupCard({ item, buyer, buyerAvatar = null, price, listed = null, pic
   const line = (acceptedBy === "buyer" ? who + " accepted your counter"
     : "You accepted " + who + "’s " + (fullPrice ? "claim" : "offer")) + (ago ? " " + ago : "");
   const steps = [
-    { label: acceptedBy === "buyer" ? who + " accepted " + priceLabel : (price === 0 ? "You gave it to " + who : "You accepted " + priceLabel), state: "done" },
+    acceptedBy === "buyer"
+      ? { label: who + " accepted " + priceLabel, short: "Accepted " + priceLabel, state: "done" }
+      : { label: price === 0 ? "You gave it to " + who : "You accepted " + priceLabel, short: price === 0 ? "Given away" : undefined, state: "done" },
     { label: price === 0 ? "Hand over" : "Hand over & get paid", state: "current" },
     { label: "Picked up", state: "todo" },
   ];
   const thumb = photo ? <img src={photo} alt=""/> : <span>{item.e}</span>;
   const pickup = pickupLine(pickupAt, suggested, now || new Date());
   return (
-    <ClaimCardFrame ariaLabel={item.t + ": sold to " + buyer + ", awaiting pickup"} status={"Sold · awaiting pickup"} line={line} steps={steps}>
+    <ClaimCardFrame ariaLabel={item.t + ": sold to " + buyer + ", awaiting pickup"} status={"Sold · awaiting pickup"} detail={line} steps={steps}>
       <div className="dy-cc-body" style={{ opacity: busy ? 0.7 : 1 }}>
         {onOpen ? (
           <button type="button" tabIndex={-1} aria-hidden="true" onClick={onOpen} className="dy-cc-thumb">{thumb}</button>
@@ -4818,15 +4838,17 @@ function PickupCard({ item, buyer, buyerAvatar = null, price, listed = null, pic
           {onOpen
             ? <button type="button" onClick={onOpen} title={item.t} className="dy-cc-title dy-row-name">{item.t}</button>
             : <p className="dy-cc-title" title={item.t} style={{ cursor: "default" }}>{item.t}</p>}
-          {/* One line: who bought it and how they pay (the full sentence in
-              the tooltip and for screen readers). */}
-          <p className="dy-cc-meta" title={"Sold to " + buyer + (price > 0 ? ". " + pickupPaymentText(who, paymentMethod, item.raw?.paymentMethod) + "." : "")}>
+          {/* One line: who bought it, when it was accepted and how they pay
+              (the time first, so a cut line loses the payment, not the time;
+              the full sentence in the tooltip and for screen readers). */}
+          <p className="dy-cc-meta" title={"Sold to " + buyer + (ago ? ", accepted " + ago : "") + "." + (price > 0 ? " " + pickupPaymentText(who, paymentMethod, item.raw?.paymentMethod) + "." : "")}>
             <span>
               {buyerAvatar
                 ? <UserAvatar avatar={buyerAvatar} name={buyer} size={22} decorative initialsBg={avatarBg(buyer)} fontFamily={F.head} fontSize={9}/>
                 : <User size={16} strokeWidth={2.2} aria-hidden="true"/>}
               <span className="dy-cc-ell">
                 {"Sold to " + buyer}
+                {ago && <><span aria-hidden="true">{" · " + ago}</span><span className="dy-cc-sr">{", accepted " + ago}</span></>}
                 {price > 0 && <><span aria-hidden="true">{" · " + pickupPaymentShort(paymentMethod, item.raw?.paymentMethod)}</span><span className="dy-cc-sr">{". " + pickupPaymentText(who, paymentMethod, item.raw?.paymentMethod)}</span></>}
               </span>
             </span>

@@ -7,7 +7,7 @@
    ink #3B2410 12.7:1, strike/note #5C4630 7.8:1, SOLD #B42318 5.8:1; red
    #B42318 6.6:1 on white.
 
-   Compact (client feedback): every line is one line. Text that doesn't fit is
+   Compact (client feedback): every line is one line, the header included. Text that doesn't fit is
    cut with an ellipsis (the full text is in a tooltip) or, for the steps,
    scrolls sideways; nothing wraps word by word. The text column takes the
    free space (flex: 1, min-width: 0); the photo, price tag and buttons keep
@@ -17,18 +17,26 @@
 /* One line, cut with an ellipsis. */
 .dy-cc-ell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* Header strip: status · plain line | steps, on one line. */
-.dy-cc-head { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px 20px; padding: 9px 18px; background: #FFF7EE; border-bottom: 1px solid #F5E4D2; }
-.dy-cc-status { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; min-width: 0; margin: 0; flex: 1 1 auto; white-space: nowrap; }
+/* Header strip, one row: status, then the steps right after it. When the
+   steps don't fit beside the status, ClaimCardFrame (which measures them)
+   first swaps in the short labels (no names), and only then adds
+   .dy-cc-head--wrap: status over the steps. The detail sentence is the
+   status label's tooltip; the time is on the grey line under the title. */
+.dy-cc-head { position: relative; display: flex; flex-wrap: nowrap; align-items: center; gap: 4px 18px; padding: 9px 18px; background: #FFF7EE; border-bottom: 1px solid #F5E4D2; }
+.dy-cc-status { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; min-width: 0; margin: 0; flex: none; white-space: nowrap; }
 .dy-cc-dot { width: 8px; height: 8px; border-radius: 50%; background: #F97316; box-shadow: 0 0 0 3px #FFE4CC; flex-shrink: 0; margin-right: 2px; }
 .dy-cc-badge { font-size: 12px; font-weight: 800; letter-spacing: 0.07em; text-transform: uppercase; color: #C2410C; white-space: nowrap; flex-shrink: 0; }
-.dy-cc-sep { color: #5F5650; font-weight: 700; flex-shrink: 0; }
-.dy-cc-line { font-size: 13px; font-weight: 500; color: #5F5650; line-height: 1.4; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dy-cc-head--wrap { flex-wrap: wrap; }
+.dy-cc-head--wrap .dy-cc-status { flex-basis: 100%; }
+.dy-cc-head--wrap .dy-cc-track { max-width: 100%; flex-basis: 100%; }
+/* Hidden copies of the steps (full and short labels) that ClaimCardFrame
+   measures at their natural width. */
+.dy-cc-measure { position: absolute; left: 0; top: 0; visibility: hidden; pointer-events: none; height: 0; overflow: hidden; width: max-content; }
 
 /* Every step has a connector before it; the list is pulled left by one
    connector and clipped, so the first doesn't start with one. The steps
    never wrap: when they don't fit, the row scrolls sideways. */
-.dy-cc-track { flex: 0 0 auto; max-width: 75%; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.dy-cc-track { flex: 0 1 auto; max-width: 100%; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .dy-cc-track::-webkit-scrollbar { display: none; }
 .dy-cc-steps { display: flex; flex-wrap: nowrap; align-items: center; list-style: none; margin: 0 0 0 -28px; padding: 0; width: max-content; }
 .dy-cc-step { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 550; color: #1C1917; white-space: nowrap; line-height: 1.3; }
@@ -114,13 +122,6 @@
 .dy-tag-amount { font-family: var(--font-caveat), "Segoe Print", cursive; font-size: 29px; font-weight: 700; line-height: 0.95; color: #3B2410; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .dy-tag-sold { display: inline-block; margin-bottom: 1px; padding: 0 6px; border: 1.5px solid #B42318; border-radius: 4px; color: #B42318; font-size: 10px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; transform: rotate(4deg); }
 
-/* Narrower cards: the steps take their own line under the status (still one
-   line, scrolling sideways if they must); the header is two short lines. */
-@container (max-width: 999px) {
-  .dy-cc-head { flex-wrap: wrap; }
-  .dy-cc-status { flex-basis: 100%; }
-  .dy-cc-track { max-width: 100%; flex-basis: 100%; }
-}
 /* Tablet: the buttons go to a row of their own under photo · text · tag. */
 @container (max-width: 879px) {
   .dy-cc-body { flex-wrap: wrap; gap: 10px 14px; padding: 12px 16px; }
@@ -135,12 +136,13 @@
 /* Phone: "Step 2 of 3: …" on one line, a smaller photo and tag, the buttons
    in one row underneath (they wrap only if they truly can't fit). */
 @container (max-width: 559px) {
-  .dy-cc-head { padding: 8px 14px; gap: 4px; }
+  .dy-cc-head { padding: 8px 14px; gap: 4px; flex-wrap: wrap; }
+  .dy-cc-status { flex-basis: 100%; }
+  .dy-cc-track { max-width: 100%; flex-basis: 100%; }
   .dy-cc-steps { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
   .dy-cc-track { overflow: hidden; }
   .dy-cc-compact { display: flex; }
   .dy-cc-badge { font-size: 11.5px; }
-  .dy-cc-line { font-size: 12.5px; }
   .dy-cc-body { gap: 10px 12px; padding: 12px 14px; }
   .dy-cc-thumb { width: 48px; height: 48px; border-radius: 10px; font-size: 24px; }
   .dy-cc-title { font-size: 15.5px; }

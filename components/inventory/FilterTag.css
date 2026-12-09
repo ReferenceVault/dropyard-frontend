@@ -18,28 +18,33 @@
   filter: drop-shadow(2.5px 0 0 #C2410C) drop-shadow(-2.5px 0 0 #C2410C) drop-shadow(0 2.5px 0 #C2410C) drop-shadow(0 -2.5px 0 #C2410C);
 }
 
+/* Compact (client feedback, Dec 2026): a little tighter, so the whole row
+   fits on one line at laptop widths; still 36px high (34px under Awaiting
+   pickup), above the 32px minimum. */
 .dy-ftag {
-  position: relative; display: inline-flex; align-items: center; gap: 10px;
-  height: 40px; padding: 0 7px 0 31px; border: 0; border-radius: 0 9px 9px 0;
-  clip-path: polygon(15px 0, 100% 0, 100% 100%, 15px 100%, 0 50%);
+  position: relative; display: inline-flex; align-items: center; gap: 6px;
+  height: 36px; padding: 0 6px 0 25px; border: 0; border-radius: 0 8px 8px 0;
+  clip-path: polygon(13px 0, 100% 0, 100% 100%, 13px 100%, 0 50%);
   background: #FFF5E6; color: #3B2410;
-  font: 650 14.5px/1 var(--font-instrument-sans), sans-serif; white-space: nowrap;
+  font: 650 14px/1 var(--font-instrument-sans), sans-serif; white-space: nowrap;
   cursor: pointer; transition: background-color 0.15s ease, color 0.15s ease;
 }
 /* The punched hole. */
 .dy-ftag::before {
-  content: ""; position: absolute; left: 14px; top: 50%; width: 7px; height: 7px; margin-top: -3.5px;
+  content: ""; position: absolute; left: 12px; top: 50%; width: 6px; height: 6px; margin-top: -3px;
   border-radius: 50%; background: #EBDDC6; box-shadow: inset 0 1px 1px rgba(90, 55, 15, 0.3);
 }
 .dy-ftag__count {
   display: inline-flex; align-items: center; justify-content: center;
-  min-width: 26px; height: 26px; padding: 0 7px; border-radius: 999px;
+  min-width: 22px; height: 22px; padding: 0 6px; border-radius: 999px;
   background: #F6C343; color: #3B2410;
-  font: 700 13px/1 var(--font-instrument-sans), sans-serif; font-variant-numeric: tabular-nums;
+  font: 700 12.5px/1 var(--font-instrument-sans), sans-serif; font-variant-numeric: tabular-nums;
 }
 .dy-ftag[data-zero="true"] { color: #7A6650; }
 .dy-ftag[data-zero="true"] .dy-ftag__count { background: #EFE4D3; color: #5E4A35; }
 .dy-ftag[data-urgent="true"] .dy-ftag__count { background: #F99605; color: #3B2410; }
+/* The × on a clearable tag (From last Drop). */
+.dy-ftag__clear { flex-shrink: 0; margin: 0 1px 0 -2px; }
 
 .dy-ftag[data-on="true"] { background: #3B2410; color: #FFFFFF; }
 .dy-ftag[data-on="true"]::before { background: #FFF5E6; box-shadow: none; }
@@ -56,9 +61,6 @@
 .dy-ftag-wrap--small .dy-ftag::before { left: 12px; width: 6px; height: 6px; margin-top: -3px; }
 .dy-ftag-wrap--small .dy-ftag__count { min-width: 22px; height: 22px; padding: 0 6px; font-size: 12px; }
 
-@media (max-width: 639px) {
-  .dy-ftag { height: 38px; font-size: 14px; }
-}
 @media (prefers-reduced-motion: reduce) {
   .dy-ftag { transition: none; }
 }

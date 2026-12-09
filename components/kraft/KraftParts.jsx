@@ -5,7 +5,9 @@
 // (components/inventory/SellerDropSign.jsx), so the two stay identical: the
 // round price-sticker countdown, the sentence screen readers get instead of
 // the stickers, and the dark hanging price-tag button. Styles: .dy-kraft-* in
-// app/globals.css.
+// KraftSign.css (imported here, so every sign gets them).
+
+import "./KraftSign.css";
 
 /**
  * The three stickers for `totalSec` seconds left. At least an hour left:

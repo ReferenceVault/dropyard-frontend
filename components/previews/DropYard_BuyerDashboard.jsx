@@ -49,6 +49,7 @@ import { inboxTime, messageTime, previewText, withDaySeparators } from "@/compon
 import { sellerLocationText } from "@/lib/sellerLocation";
 import { BARRHAVEN_NEIGHBOURHOODS } from "@/lib/barrhaven";
 import { isOwnListing } from "@/lib/ownListing";
+import { placementAt, opensLabel } from "@/lib/dropPlacement";
 import { CategoryPicker } from "@/components/CategorySelect";
 import { CATEGORIES, QUICK_PICK_VALUES, categoryFor, categoryLabel, categoryEmoji, categoryValueFromLabel, matchesCategory } from "@/lib/categories";
 import { useAuth } from "@/context/AuthContext";
@@ -385,6 +386,12 @@ function adaptBuyerItem(api) {
     img:           photos[0] || CATEGORY_EMOJI[api.category] || "📦",
     photos,
     layer:         api.placement === "SHELF" ? "shelf" : "drop",
+    // Where the item sits in the Drop cycle (the backend's dropPlacementOf)
+    // and its Drop's window, which the badges and the claim button read via
+    // useItemPlacement so they switch when the Drop opens or closes.
+    dropPlacement: api.dropPlacement || null,
+    dropOpensAt:   api.dropOpensAt || null,
+    dropClosesAt:  api.dropClosesAt || null,
     // Every non-CLAIMED backend status used to collapse to "live", which made
     // Drop-pool items claimable during PREVIEW. They are DRAFT until the Drop
     // opens, so POST /:id/claim always rejected them — the buyer filled in the
@@ -2919,6 +2926,24 @@ function useOpenClaimThread() {
 }
 
 /* ============================================================
+   DROP CLOCK — where each item sits in the Drop cycle, right now
+   The root's Drop schedule (useDropSchedule: the backend's Drop record on
+   the shared one-second clock, ?simulate= in development), handed to every
+   card and item page so their badges ("Sneak Peek", "Live Drop", "On the
+   Shelf") and claim buttons come from one rule (lib/dropPlacement.ts) and
+   switch at the second the Drop opens or closes, without a reload. Outside
+   the dashboard there's no clock, and the API's placement stands as sent.
+   ============================================================ */
+const DropClockContext = createContext(null);
+function useItemPlacement(item) {
+  const clock = useContext(DropClockContext);
+  return placementAt(item, clock ? clock.nowMs : null, !!clock?.dropIsLive);
+}
+function useDropClockNow() {
+  return useContext(DropClockContext)?.nowMs ?? null;
+}
+
+/* ============================================================
    ITEM CARD  — works for drop / shelf
    ============================================================ */
 function ItemCard({ item, saved, onToggleSave, onOpen, onClaimNow, index, liveMode, fromPeek, claimedByMe = false, purchasedByMe = false, offerPending = false, isOwn = false, onSwitchRole = null, answerReady = false, myClaim = null, onOpenClaimThread = null }) {
@@ -2942,6 +2967,9 @@ function ItemCard({ item, saved, onToggleSave, onOpen, onClaimNow, index, liveMo
   // badgeBg is a real tint, not C.paper. The photo backdrop is white now, so
   // the white pills these badges used to be were a border floating on nothing.
   let badgeBg = C.greenMist, badgeColor = C.greenDeep, badgeLabel = null, ctaLabel = "Claim Now";
+  // Where the item sits right now (lib/dropPlacement.ts): a queued item is
+  // a Sneak Peek until its Drop opens, then claimable like any live item.
+  const placement = useItemPlacement(item);
   if (item.layer === "shelf" && !liveMode) {
     // No badge. A Shelf item outside a live Drop only ever appears under the
     // "Available now" header, and every card in that section is one — so the
@@ -2953,7 +2981,7 @@ function ItemCard({ item, saved, onToggleSave, onOpen, onClaimNow, index, liveMo
   }
   // Queued for the next Drop — browsable, not claimable yet. "Live Drop" here
   // contradicted the disabled CTA right below it on the same card.
-  if (item.status === "preview") {
+  if (placement === "queued") {
     badgeBg = C.amberSoft; badgeColor = C.amberDeep; badgeLabel = "Sneak Peek";
   }
   // Three distinct overlay states share the same "no claim button" treatment but each has
@@ -2974,7 +3002,7 @@ function ItemCard({ item, saved, onToggleSave, onOpen, onClaimNow, index, liveMo
   // Queued for the next Drop — browsable now, claimable when the Drop opens.
   // Treated as un-actionable here so the card can't start a claim the backend
   // will refuse.
-  const isPreview = item.status === "preview";
+  const isPreview = placement === "queued";
   const isClaimed = isClaimedByOther || isClaimedByMe || isPurchasedByMe;
   // This viewer has a claim on the item that the seller hasn't answered. The
   // card stays in the feed and keeps its normal look — only the badge above
@@ -4637,6 +4665,9 @@ function toDetailItem(item) {
     img: item.img, photos: item.photos, saves: item.saves, watchers: Math.max(1, Math.round((item.saves || 0) * 0.75)), layer: item.layer, status: item.status, days: item.days, priceDrop: item.priceDrop, paymentMethod: item.paymentMethod || "either",
     createdAt: item.createdAt || item.raw?.createdAt || null,
     queuedAt: item.queuedAt || item.raw?.queuedAt || null,
+    dropPlacement: item.dropPlacement || item.raw?.dropPlacement || null,
+    dropOpensAt: item.dropOpensAt || item.raw?.dropOpensAt || null,
+    dropClosesAt: item.dropClosesAt || item.raw?.dropClosesAt || null,
     daysListed: typeof item.days === "number" ? item.days : null,
     // Pickup availability fields - thread through to the detail view so the
     // "Pickup availability" panel can render them. Real items from the API
@@ -4831,7 +4862,7 @@ function PhotoLightbox({ src, title, index, count, onPrev, onNext, onClose }) {
   );
 }
 
-function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller, onViewSeller, savedIds, onToggleSave, accessToken = null, onGoToMessages = null, onClaimCreated = null, currentUserId = null, onSwitchRole = null, dropState = "between", myClaim = null, onOpenClaimThread = null }) {
+function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller, onViewSeller, savedIds, onToggleSave, accessToken = null, onGoToMessages = null, onClaimCreated = null, currentUserId = null, onSwitchRole = null, myClaim = null, onOpenClaimThread = null }) {
   // Own listings are in the buyer feed by design, so a seller opening their
   // own item detail is now the ordinary path, not just the deep-link /
   // watchlist edge case it was when the feed filtered them out. Either way:
@@ -4944,17 +4975,28 @@ function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller,
   // pool in DiscoverPage) and so does ItemCard via `liveMode`; this is the
   // detail page catching up with both.
   //
-  // It reverts on its own when the Drop closes: dropState flips back to
-  // "between" on the root's 60s tick, and every unsold item is a Shelf item
-  // again — which is also where the backend now parks them (see
-  // rolloverUnsoldItemsToShelf).
-  const dropIsLive = dropState === "live";
-  const showShelfTag = isShelf && !dropIsLive;
-  // Claimed, or a Drop item still in PREVIEW: the backend refuses a claim in
-  // both cases, so the CTA is parked and the offer hint under it would be
-  // describing a flow the buyer can't open. Computed here rather than inside
-  // the CTA's IIFE so the hint can share it.
-  const notClaimable = item.status === "claimed" || item.status === "preview";
+  // It reverts on its own when the Drop closes (the root's Drop clock), and
+  // every unsold item is a Shelf item again — which is also where the
+  // backend now parks them (see rolloverUnsoldItemsToShelf).
+  //
+  // Where the item sits right now, by the shared rule (lib/dropPlacement.ts:
+  // the API's dropPlacement, moved on by the page's clock). The photo's pill
+  // used to read the pool alone (`layer === "drop"`), and a queued item is
+  // already in the Drop pool days before its Drop opens, so a Sneak Peek item
+  // wore "LIVE DROP" while the panel beside it said "Claims open Saturday".
+  // Now: queued → Sneak Peek, live → Live Drop, Shelf → On the Shelf, and it
+  // switches at the second the Drop opens or closes, without a reload.
+  const placement = useItemPlacement(item);
+  const nowMs = useDropClockNow();
+  const isQueued = placement === "queued";
+  const showLiveTag = placement === "live";
+  const showShelfTag = placement === "shelf";
+  const opensText = isQueued ? opensLabel(item.dropOpensAt, nowMs) : null;
+  // Claimed, or a Drop item still queued (its Drop hasn't opened): the
+  // backend refuses a claim in both cases, so the CTA is parked and the offer
+  // hint under it would be describing a flow the buyer can't open. Computed
+  // here rather than inside the CTA's IIFE so the hint can share it.
+  const notClaimable = item.status === "claimed" || isQueued;
   // My own open claim on this item, if any — see myClaimState.
   const myClaimKind = isMyOwnItem ? null : myClaimState(myClaim);
   const myClaimUi = myClaimKind ? myClaimLabels(myClaimKind, myClaim, item.seller?.name, item.price) : null;
@@ -5083,7 +5125,19 @@ function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller,
             )}
             {/* Top-left: stacked badges */}
             <div style={{ position: "absolute", top: 18, left: 18, display: "flex", flexDirection: "column", gap: 8 }}>
-              {(item.layer === "drop" || (isShelf && dropIsLive)) && (
+              {/* Queued for a Drop that hasn't opened: the Sneak Peek pill the
+                  Saved card wears, with the opening beside it where the photo
+                  has room for it. */}
+              {isQueued && (
+                <span style={{ display: "flex", alignItems: "center", gap: 6, fontFamily: D.font, fontSize: 11, fontWeight: 700, letterSpacing: "0.04em", padding: "5px 11px", borderRadius: 999, background: C.amberSoft, color: C.amberDeep, border: "1px solid " + C.amberDeep + "33", whiteSpace: "nowrap" }}>
+                  <Clock size={11} aria-hidden="true"/> Sneak Peek
+                  {opensText && !isMobile && (<>
+                    <span aria-hidden="true">·</span>
+                    <span style={{ fontWeight: 600, letterSpacing: 0 }}>{opensText}</span>
+                  </>)}
+                </span>
+              )}
+              {showLiveTag && (
                 <span style={{ display: "flex", alignItems: "center", gap: 6, fontFamily: D.font, fontSize: 11, fontWeight: 600, letterSpacing: "0.08em", padding: "6px 12px", borderRadius: 999, background: C.ink, color: "#fff" }}>
                   <span style={{ width: 7, height: 7, borderRadius: "50%", background: C.green, boxShadow: "0 0 0 3px " + C.green + "40", animation: "pulseGreen 2s infinite" }}/>
                   LIVE DROP
@@ -5460,12 +5514,12 @@ function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller,
                 {(() => {
                   const label = item.status === "claimed"
                     ? "Already claimed"
-                    : item.status === "preview"
+                    : isQueued
                       ? "Claims open " + dropOpenDay() + " " + dropOpenHour()
                       : (isShelf ? "Claim at $" + item.price : "Claim this item");
                   return (
                     <button onClick={() => setShowClaim(true)} disabled={notClaimable} className="cta-primary" style={{ padding: "15px 0", borderRadius: 12, border: "none", background: notClaimable ? C.fawn : accent, color: notClaimable ? C.ash : "#fff", fontFamily: D.font, fontSize: 15, fontWeight: 650, cursor: notClaimable ? "not-allowed" : "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 7 }}>
-                      {item.status === "preview" ? <><Clock size={17}/> {label}</> : label}
+                      {isQueued ? <><Clock size={17}/> {label}</> : label}
                     </button>
                   );
                 })()}
@@ -8755,6 +8809,9 @@ export default function DropYardBuyerDashboard({
   // seller's, a returning tab: lib/claimSync), so an item's status (LIVE →
   // CLAIMED → SOLD) and its claim badge never wait for a reload.
   const itemsClaimsVersion = useClaimsVersion();
+  // And when the Drop opens or closes (bumped below, where the Drop schedule
+  // is read): the feed is the live pool then, and the Sneak Peek empties.
+  const [dropFlipTick, setDropFlipTick] = useState(0);
   // The skeleton is for the first load only; a background refetch keeps the
   // grid on screen.
   const itemsLoadedRef = useRef(false);
@@ -8800,7 +8857,7 @@ export default function DropYardBuyerDashboard({
       .catch(() => { if (!cancelled) setLiveItems([]); })
       .finally(() => { if (!cancelled) { setItemsLoading(false); itemsLoadedRef.current = true; } });
     return () => { cancelled = true; };
-  }, [accessToken, itemsClaimsVersion]);
+  }, [accessToken, itemsClaimsVersion, dropFlipTick]);
   const itemsForUI = Array.isArray(liveItems) ? liveItems : allItems;
 
   // Sneak peek — items queued for the upcoming Drop. Same fetch pattern as
@@ -8849,7 +8906,7 @@ export default function DropYardBuyerDashboard({
       })
       .catch(() => { if (!cancelled) setSneakPeekFromApi([]); });
     return () => { cancelled = true; };
-  }, [accessToken]);
+  }, [accessToken, dropFlipTick]);
   // For authed users, only show real API data — even if it's empty. The
   // hardcoded `sneakPeekItems` array is reserved for /preview/buyer-dashboard
   // (where there's no token) so real users never see fake content.
@@ -8973,6 +9030,31 @@ export default function DropYardBuyerDashboard({
   const claimsNowRef = useRef(dropSchedule.now);
   claimsNowRef.current = dropSchedule.now;
   const dropState = dropSchedule.status === "LIVE" ? "live" : "between";
+  // The same clock for every card's and item page's badge (DropClockContext).
+  const dropClockMs = dropSchedule.now.getTime();
+  const dropClockValue = useMemo(() => ({ nowMs: dropClockMs, dropIsLive: dropState === "live" }), [dropClockMs, dropState]);
+  // The Drop opened or closed while the page was open: fetch the feed and
+  // the Sneak Peek again (the backend promotes queued items as it serves
+  // them), so the grid matches the badges without a reload.
+  const lastDropStateRef = useRef(dropState);
+  useEffect(() => {
+    if (lastDropStateRef.current === dropState) return;
+    lastDropStateRef.current = dropState;
+    setDropFlipTick((t) => t + 1);
+  }, [dropState]);
+  // A Sneak Peek item open when its Drop opens becomes the claimable item
+  // page there and then (lib/dropPlacement.ts), and the Sneak Peek list,
+  // which only lists queued items, gives way to the live feed.
+  // Only API items: the demo Sneak Peek carries no placement to go by.
+  const previewOpened = !!viewingPreview?.dropPlacement && placementAt(viewingPreview, dropClockMs, dropState === "live") !== "queued";
+  useEffect(() => {
+    if (!previewOpened) return;
+    setViewingItem(toDetailItem(viewingPreview));
+    setViewingPreview(null);
+  }, [previewOpened, viewingPreview]);
+  useEffect(() => {
+    if (dropState === "live") setShowSneakList(false);
+  }, [dropState]);
   const [claimItem, setClaimItem] = useState(null); // direct-from-card claim modal target
 
   // Demo claims reserved for /preview/buyer-dashboard (no accessToken). Real
@@ -9350,6 +9432,7 @@ export default function DropYardBuyerDashboard({
 
   return (
     <ClaimThreadsContext.Provider value={claimThreadsValue}>
+    <DropClockContext.Provider value={dropClockValue}>
       <GlobalStyle/>
       <div style={{ minHeight: "100vh", background: C.page, color: C.ink, position: "relative" }}>
         <HillsBackdrop/>
@@ -9374,7 +9457,7 @@ export default function DropYardBuyerDashboard({
             <RegularSellerProfile sellerName={viewingSellerName} onBack={() => { setViewingSellerName(null); if (sellerBackItem) { setViewingItem(sellerBackItem); setSellerBackItem(null); } }} onSelect={setViewingItem} onClaimNow={setClaimItem} savedIds={savedIds} onToggleSave={toggleSave} itemsSource={itemsForUI} state={dropState} currentUserId={user?.id || null} onSwitchRole={onSwitchRole}/>
           )}
           {viewingItem && (
-            <ItemDetail item={viewingItem} onBack={() => setViewingItem(null)} onClaimComplete={handleClaimComplete} onGoToClaims={() => { setViewingItem(null); setViewingSellerName(null); setSellerBackItem(null); setPage("claims"); }}  onViewSeller={(name) => { setSellerBackItem(viewingItem); setViewingItem(null); setViewingSellerName(name); }} savedIds={savedIds} onToggleSave={toggleSave} accessToken={accessToken} onGoToMessages={(item) => { setViewingItem(null); setViewingSellerName(null); setSellerBackItem(null); if (item?.id) setOpenThread({ itemId: item.id, title: item.title }); setPage("messages"); }} onClaimCreated={handleClaimCreated} currentUserId={user?.id || null} onSwitchRole={onSwitchRole} dropState={dropState} myClaim={myClaimByItem.get(viewingItem.id) || null} onOpenClaimThread={openClaimThread}/>
+            <ItemDetail item={viewingItem} onBack={() => setViewingItem(null)} onClaimComplete={handleClaimComplete} onGoToClaims={() => { setViewingItem(null); setViewingSellerName(null); setSellerBackItem(null); setPage("claims"); }}  onViewSeller={(name) => { setSellerBackItem(viewingItem); setViewingItem(null); setViewingSellerName(name); }} savedIds={savedIds} onToggleSave={toggleSave} accessToken={accessToken} onGoToMessages={(item) => { setViewingItem(null); setViewingSellerName(null); setSellerBackItem(null); if (item?.id) setOpenThread({ itemId: item.id, title: item.title }); setPage("messages"); }} onClaimCreated={handleClaimCreated} currentUserId={user?.id || null} onSwitchRole={onSwitchRole} myClaim={myClaimByItem.get(viewingItem.id) || null} onOpenClaimThread={openClaimThread}/>
           )}
 
           {!viewingItem && !viewingSellerName && (
@@ -9446,6 +9529,7 @@ export default function DropYardBuyerDashboard({
         </div>
         </ModalPortal>
       )}
+    </DropClockContext.Provider>
     </ClaimThreadsContext.Provider>
   );
 }
