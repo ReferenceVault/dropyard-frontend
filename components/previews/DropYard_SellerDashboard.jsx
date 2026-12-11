@@ -75,7 +75,9 @@ import {
   Search, CreditCard as CardIcon, LogOut, Loader2, ShoppingBag, Archive,
   Paperclip, Smile, Flag, ExternalLink
 } from "lucide-react";
-import { Clock, Pencil, Trash2, CalendarClock, UserX, Undo2, FileDown, HelpCircle, ShoppingCart, PanelLeft } from "lucide-react";
+import { Clock, Pencil, Trash2, CalendarClock, UserX, Undo2, FileDown, HelpCircle, ShoppingCart, PanelLeft, Ban } from "lucide-react";
+import { BlockDialog } from "@/components/safety/BlockDialog";
+import BlockedMembersSection from "@/components/settings/BlockedMembersSection";
 import { ItemActionsMenu } from "@/components/inventory/ItemActionsMenu";
 import { ClaimCardFrame, PriceTag } from "@/components/inventory/ClaimCardParts";
 import { CLAIM_URGENCY, orderByUrgency, holdOrder } from "@/components/inventory/claimOrder";
@@ -5934,8 +5936,17 @@ function SellerMessagesView({ user = null, accessToken = null, convList: convLis
     }
   }
 
-  // ─── Report the buyer (⋮ menu) ───────────────────────────────────────────
+  // ─── Report the buyer, block them (⋮ menu) ──────────────────────────────
   const [reportOpen, setReportOpen] = useState(false);
+  // { userId, name, preconfirmed } while the block dialog is open (components/safety/BlockDialog).
+  const [blockTarget, setBlockTarget] = useState(null);
+  // Blocked: the conversation is hidden from both inboxes now (lib/blocks.ts),
+  // so back to the list; NotificationsContext reloads it.
+  function leaveAfterBlock() {
+    setBlockTarget(null);
+    setActiveId(null);
+    setMobileViewingId(null);
+  }
   async function submitReport({ reason, details }) {
     const target = active;
     await apiRequest("/api/submissions", {
@@ -6295,6 +6306,7 @@ function SellerMessagesView({ user = null, accessToken = null, convList: convLis
                       // has to show up for would hide where it's coordinated.
                       : { id: "archive", label: "Archive", icon: <Archive size={16}/>, onSelect: () => archiveThread(active), disabled: !!activeClaimByConv[active.id], hint: activeClaimByConv[active.id] ? "Finish or decline the claim first" : undefined },
                     { id: "report", label: "Report " + activeBuyerName, icon: <Flag size={16}/>, onSelect: () => setReportOpen(true), danger: true },
+                    ...(active.buyer?.id ? [{ id: "block", label: "Block " + activeBuyerName, icon: <Ban size={16}/>, onSelect: () => setBlockTarget({ userId: active.buyer.id, name: activeBuyerName }), danger: true }] : []),
                   ]}
                 />
               )}
@@ -6518,6 +6530,18 @@ function SellerMessagesView({ user = null, accessToken = null, convList: convLis
             subject={activeBuyerName}
             onSubmit={submitReport}
             onClose={() => setReportOpen(false)}
+            blockName={active.buyer?.id ? activeBuyerName : undefined}
+            onReportedAndBlock={() => { setReportOpen(false); setBlockTarget({ userId: active.buyer.id, name: activeBuyerName, preconfirmed: true }); }}
+          />
+        )}
+        {blockTarget && (
+          <BlockDialog
+            userId={blockTarget.userId}
+            name={blockTarget.name}
+            token={accessToken}
+            preconfirmed={!!blockTarget.preconfirmed}
+            onBlocked={leaveAfterBlock}
+            onClose={() => setBlockTarget(null)}
           />
         )}
         {confirmChatPickup && (
@@ -9006,6 +9030,7 @@ function SettingsView({ user, initialSection = null, onBack = null, backLabel = 
     { id: "payments",      label: "Payments",      icon: DollarSign, desc: "How buyers can pay" },
     // id stays "pickup": other screens deep-link to it (goToSettings).
     { id: "pickup",        label: "Address",       icon: MapPin,     desc: "Home and pickup address" },
+    { id: "blocked",       label: "Blocked members", icon: Ban,      desc: "People you’ve blocked" },
     { id: "sellWithAi",    label: "Sell with AI",  icon: Clock,      desc: "AI agent that negotiates offers — coming soon" },
     { id: "subscription",  label: "Subscription",  icon: Award,      desc: "Plan and upgrades" },
   ];
@@ -9018,6 +9043,8 @@ function SettingsView({ user, initialSection = null, onBack = null, backLabel = 
     if (id === "notifications") return <SettingsNotifications user={user} onSuccess={setToast}/>;
     if (id === "payments")      return <SettingsPayments user={user} onSuccess={setToast}/>;
     if (id === "pickup")        return <AddressSection user={user} seller={!!user?.sellerOnboardingDone} onSuccess={setToast} frameStyle={{ padding: "20px 22px", borderRadius: 18, border: "1px solid " + C.fawn, background: C.paper }}/>;
+    // The page titles the section already ("Blocked members"): no second heading.
+    if (id === "blocked")       return <BlockedMembersSection onSuccess={setToast} heading={false}/>;
     if (id === "sellWithAi")    return <SellWithAITeaser notified={aiNotified} onNotify={handleAINotify}/>;
     if (id === "subscription")  return <SubscriptionTab user={user} onSuccess={setToast}/>;
     return null;

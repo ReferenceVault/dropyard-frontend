@@ -16,7 +16,7 @@ const sections = [
   { num: "7",  title: "How you talk to each other" },
   { num: "8",  title: "Money & payments" },
   { num: "9",  title: "When things go wrong" },
-  { num: "10", title: "Reporting" },
+  { num: "10", title: "Reporting and blocking" },
   { num: "11", title: "Consequences" },
   { num: "12", title: "Account basics" },
   { num: "13", title: "Changes to these Guidelines" },
@@ -572,7 +572,7 @@ export default function CommunityGuidelinesPage() {
             </Section>
 
             {/* Section 10 */}
-            <Section num="10" title="Reporting">
+            <Section num="10" title="Reporting and blocking">
               <p>
                 If you see something that breaks these Guidelines — a prohibited
                 listing, a misleading description, a user behaving badly, or
@@ -598,9 +598,39 @@ export default function CommunityGuidelinesPage() {
                   accent="rose"
                 />
               </div>
+              <h4 className="mt-8 text-[15px] font-bold text-dy-forest">
+                How to report a listing or a member
+              </h4>
+              <CheckList
+                items={[
+                  "A listing: on the item page, open the ⋮ menu and choose Report listing",
+                  "A member: on their profile or in your chat with them, open the ⋮ menu and choose Report",
+                  "Pick a reason and add any details. You can tick Also block to report and block in one go",
+                ]}
+              />
               <Callout tone="green">
-                You can report anonymously. We won&apos;t share that you were the
-                person who reported.
+                The person you report isn&apos;t told who reported them. Reports
+                are for real problems: making false reports, or using reports to
+                harass someone, is against these Guidelines.
+              </Callout>
+
+              <h4 className="mt-8 text-[15px] font-bold text-dy-forest">
+                Blocking a member
+              </h4>
+              <CheckList
+                items={[
+                  "Block from the same ⋮ menu: on their profile, on one of their listings, or in your chat",
+                  "It works both ways: you won't see each other's listings, profiles or conversations, and neither of you can message, claim, offer on, ask about or save the other's listings",
+                  "Any open claim or offer between you ends. If you have a pickup arranged, we ask you to confirm first, then cancel it. The other person isn't told why",
+                  "The person you block isn't told",
+                  "To unblock, go to Settings → Blocked members",
+                  "DropYard admins can't be blocked",
+                ]}
+              />
+              <Callout tone="amber">
+                Blocking doesn&apos;t replace reporting. If someone made you feel
+                unsafe, report it too, so we can look into it. In an emergency,
+                call 9-1-1 first.
               </Callout>
             </Section>
 

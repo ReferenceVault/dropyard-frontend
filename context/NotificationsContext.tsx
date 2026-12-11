@@ -42,6 +42,7 @@ import { useDashboard, type DashboardMode } from "./DashboardContext";
 import { useSocket, useSocketEvent } from "./SocketContext";
 import { useClaimsVersion } from "./useClaimsVersion";
 import { apiRequest } from "@/lib/api";
+import { notifyBlocksChanged, onBlocksChanged } from "@/lib/blocks";
 import { NotificationToasts } from "@/components/notifications/NotificationToasts";
 
 export type Role = DashboardMode; // "buyer" | "seller"
@@ -190,6 +191,12 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
     }, 150);
   }, [refreshConversations]);
   useEffect(() => () => { if (refreshTimer.current) clearTimeout(refreshTimer.current); }, []);
+
+  // Blocking hides a conversation from both inboxes (lib/blocks.ts): reload
+  // the list when my blocked list changes, here or (socket) elsewhere. The
+  // socket handler lives here, once, rather than in every view.
+  useEffect(() => onBlocksChanged(scheduleRefresh), [scheduleRefresh]);
+  useSocketEvent("blocks:changed", () => notifyBlocksChanged());
 
   useEffect(() => {
     if (!myUserId) { setConversations([]); setConversationsLoaded(false); return; }

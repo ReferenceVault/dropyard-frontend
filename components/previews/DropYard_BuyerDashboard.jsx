@@ -99,6 +99,10 @@ import {
   Bookmark, History as HistoryIcon, Store,
   Hourglass,
 } from "lucide-react";
+import { Ban } from "lucide-react";
+import { BlockDialog } from "@/components/safety/BlockDialog";
+import BlockedMembersSection from "@/components/settings/BlockedMembersSection";
+import { publicName } from "@/lib/blocks";
 
 // Short relative-time string used in inbox previews ("3h ago"). Mirrors the
 // helper in the seller dashboard.
@@ -4862,7 +4866,7 @@ function PhotoLightbox({ src, title, index, count, onPrev, onNext, onClose }) {
   );
 }
 
-function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller, onViewSeller, savedIds, onToggleSave, accessToken = null, onGoToMessages = null, onClaimCreated = null, currentUserId = null, onSwitchRole = null, myClaim = null, onOpenClaimThread = null }) {
+function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller, onViewSeller, savedIds, onToggleSave, accessToken = null, onGoToMessages = null, onClaimCreated = null, currentUserId = null, onSwitchRole = null, myClaim = null, onOpenClaimThread = null, onBlocked = null }) {
   // Own listings are in the buyer feed by design, so a seller opening their
   // own item detail is now the ordinary path, not just the deep-link /
   // watchlist edge case it was when the feed filtered them out. Either way:
@@ -4961,6 +4965,27 @@ function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller,
   }, [hasMultiplePhotos, goPrev, goNext, showClaim, showAsk]);
 
   const seller = item.seller;
+  // ⋮ Report this listing, Block the seller (lib/blocks.ts): signed in and
+  // not your own listing. Blocked: the listing is hidden now, so back.
+  const canReport = !!accessToken && !isMyOwnItem && !!seller?.id;
+  const sellerPublic = publicName(seller?.name);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [blockTarget, setBlockTarget] = useState(null);
+  async function submitListingReport({ reason, details }) {
+    await apiRequest("/api/submissions", {
+      method: "POST", token: accessToken,
+      body: JSON.stringify({
+        type: "LISTING_REPORT",
+        source: "item-buyer",
+        payload: {
+          message: details ? reason + ": " + details : reason,
+          reason, details: details || undefined,
+          itemId: item.id, itemTitle: item.title,
+          reportedUserId: seller?.id, reportedUserName: seller?.name,
+        },
+      }),
+    });
+  }
   // The seller row's place line: the neighbourhood once, plus the distance
   // only when it adds something ("Barrhaven", "Stonebridge · ~3.0 km away").
   // It used to join neighbourhood + distanceLabel, and the label's fallback
@@ -5014,9 +5039,40 @@ function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller,
 
   return (
     <div style={{ paddingBottom: 40 }}>
+      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12 }}>
       <button onClick={onBack} style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 14px", borderRadius: 999, border: "1px solid " + C.fawn, background: C.paper, cursor: "pointer", fontFamily: D.font, fontSize: 13, fontWeight: 700, color: C.mink, marginBottom: 24 }}>
         <ArrowLeft size={14}/> Back
       </button>
+        {canReport && (
+          <ThreadMenu
+            label="More options for this listing"
+            items={[
+              { id: "report", label: "Report listing", icon: <Flag size={16}/>, onSelect: () => setReportOpen(true), danger: true },
+              { id: "block", label: "Block " + sellerPublic, icon: <Ban size={16}/>, onSelect: () => setBlockTarget({ userId: seller.id, name: sellerPublic }), danger: true },
+            ]}
+          />
+        )}
+      </div>
+      {reportOpen && (
+        <ReportDialog
+          kind="listing"
+          subject={item.title}
+          onSubmit={submitListingReport}
+          onClose={() => setReportOpen(false)}
+          blockName={sellerPublic}
+          onReportedAndBlock={() => { setReportOpen(false); setBlockTarget({ userId: seller.id, name: sellerPublic, preconfirmed: true }); }}
+        />
+      )}
+      {blockTarget && (
+        <BlockDialog
+          userId={blockTarget.userId}
+          name={blockTarget.name}
+          token={accessToken}
+          preconfirmed={!!blockTarget.preconfirmed}
+          onBlocked={() => { setBlockTarget(null); (onBlocked || onBack)(); }}
+          onClose={() => setBlockTarget(null)}
+        />
+      )}
 
       {/* Two columns: the image + everything that describes the item on the
           left, the purchase panel in a narrower rail on the right. The page
@@ -5433,7 +5489,7 @@ function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller,
 
           {/* Seller row — inside the panel now, so it's a divider-separated
               row rather than a card nested in a card. */}
-          <button onClick={() => onViewSeller && onViewSeller(seller.name)} style={{ width: "100%", textAlign: "left", display: "flex", alignItems: "center", gap: 12, padding: "16px 0", borderRadius: 0, border: "none", borderTop: D.border, borderBottom: D.border, background: "transparent", cursor: "pointer", marginBottom: 20 }}
+          <button onClick={() => onViewSeller && seller?.id && onViewSeller({ id: seller.id, name: seller.name })} disabled={!seller?.id} style={{ width: "100%", textAlign: "left", display: "flex", alignItems: "center", gap: 12, padding: "16px 0", borderRadius: 0, border: "none", borderTop: D.border, borderBottom: D.border, background: "transparent", cursor: "pointer", marginBottom: 20 }}
             onMouseEnter={e => { e.currentTarget.style.background = C.sand; }}
             onMouseLeave={e => { e.currentTarget.style.background = "transparent"; }}>
             <UserAvatar avatar={seller.avatar} name={seller.name} size={44} decorative initialsBg={avatarBg(seller.name)} fontFamily={D.font} fontWeight={600} fontSize={15}/>
@@ -5594,44 +5650,107 @@ function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller,
 /* ============================================================
    REGULAR SELLER PROFILE (non-Dedicated)
    ============================================================ */
-function RegularSellerProfile({ sellerName, onBack, onSelect, onClaimNow, savedIds, onToggleSave, itemsSource = null, state = "between", currentUserId = null, onSwitchRole = null }) {
+function RegularSellerProfile({ sellerId, sellerName = "", onBack, onSelect, onClaimNow, savedIds, onToggleSave, state = "between", currentUserId = null, onSwitchRole = null, accessToken = null, onBlocked = null }) {
   // BUG-069 — RegularSellerProfile uses `__isMobile` inline (line further
   // down) but the destructure was missing here, causing a ReferenceError
   // the moment a buyer tapped "View profile" on any seller. Sister
   // components in this file follow the same alias pattern (line 3437,
   // 4872, 5553). Added it here to match.
   const { isMobile: __isMobile } = useViewport();
-  const source = Array.isArray(itemsSource) ? itemsSource : allItems;
-  const items = source.filter(i => i.seller === sellerName);
-  // Real seller stats live on the backend but we don't have a user-summary
-  // endpoint yet. Counting visible items is honest data. Avg rating + member
-  // year stay null so the chrome reads "—" instead of a made-up number.
-  const itemsCount = items.length;
-  const completedSales = null;
-  const avgRating = null;
-  const joinedYear = null;
-  const sellerHood = items[0]?.sellerHood || null;
-  const firstName = sellerName.split(" ")[0];
+  // Keyed by the seller's user id, never by display name: two neighbours can
+  // share a name. GET /api/users/:id/public (the app's profile screen uses the
+  // same route) gives the person, their rating and completed exchanges, and
+  // only their own available listings. A 404 (no such member, a suspended one,
+  // or a block either way) shows "not available".
+  // The answer for the id it was asked about: a different id on screen means still loading.
+  const [loaded, setLoaded] = useState(null); // { id, data } or { id, data: null } when not available
+  useEffect(() => {
+    if (!sellerId) return;
+    let cancelled = false;
+    apiRequest("/api/users/" + encodeURIComponent(sellerId) + "/public", { token: accessToken || undefined })
+      .then((data) => { if (!cancelled) setLoaded({ id: sellerId, data }); })
+      .catch(() => { if (!cancelled) setLoaded({ id: sellerId, data: null }); });
+    return () => { cancelled = true; };
+  }, [sellerId, accessToken]);
+  const loadState = !sellerId ? "missing" : loaded?.id !== sellerId ? "loading" : loaded.data ? "ready" : "missing";
+  const profile = loadState === "ready" ? loaded.data : null;
+
+  const person = profile?.user || null;
+  const items = useMemo(() => (Array.isArray(profile?.listings) ? profile.listings.map(adaptBuyerItem).filter(Boolean) : []), [profile]);
+  const displayName = person?.name || sellerName || "Neighbour";
+  const itemsCount = typeof profile?.listingCount === "number" ? profile.listingCount : items.length;
+  const completedSales = person ? person.exchangesCompleted : null;
+  const avgRating = person && typeof person.rating === "number" ? person.rating : null;
+  const joinedYear = person?.memberSince ? new Date(person.memberSince).getFullYear() : null;
+  const sellerHood = person?.neighbourhood || null;
+  const firstName = (person?.firstName || displayName).split(" ")[0];
+  // ⋮ Report and Block (lib/blocks.ts): signed in and not yourself, always
+  // the id this profile was opened with. Blocked: back to the feed.
+  const profileSellerId = sellerId || null;
+  const canReport = !!accessToken && !!profileSellerId && profileSellerId !== currentUserId && loadState === "ready";
+  const profilePublic = publicName(displayName);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [blockTarget, setBlockTarget] = useState(null);
+  async function submitUserReport({ reason, details }) {
+    await apiRequest("/api/submissions", {
+      method: "POST", token: accessToken,
+      body: JSON.stringify({
+        type: "USER_REPORT",
+        source: "profile-buyer",
+        payload: { message: details ? reason + ": " + details : reason, reason, details: details || undefined, reportedUserId: profileSellerId, reportedUserName: displayName },
+      }),
+    });
+  }
 
   return (
     <div style={{ paddingBottom: 40 }}>
+      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12 }}>
       <button onClick={onBack} style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 14px", borderRadius: 999, border: "1.5px solid " + C.fawn, background: C.paper, cursor: "pointer", fontFamily: F.head, fontSize: 13, fontWeight: 700, color: C.mink, marginBottom: 24 }}>
         <ArrowLeft size={14}/> Back
       </button>
+        {canReport && (
+          <ThreadMenu
+            label={"More options for " + profilePublic}
+            items={[
+              { id: "report", label: "Report " + profilePublic, icon: <Flag size={16}/>, onSelect: () => setReportOpen(true), danger: true },
+              { id: "block", label: "Block " + profilePublic, icon: <Ban size={16}/>, onSelect: () => setBlockTarget({ userId: profileSellerId, name: profilePublic }), danger: true },
+            ]}
+          />
+        )}
+      </div>
+      {reportOpen && (
+        <ReportDialog
+          kind="user"
+          subject={profilePublic}
+          onSubmit={submitUserReport}
+          onClose={() => setReportOpen(false)}
+          blockName={profilePublic}
+          onReportedAndBlock={() => { setReportOpen(false); setBlockTarget({ userId: profileSellerId, name: profilePublic, preconfirmed: true }); }}
+        />
+      )}
+      {blockTarget && (
+        <BlockDialog
+          userId={blockTarget.userId}
+          name={blockTarget.name}
+          token={accessToken}
+          preconfirmed={!!blockTarget.preconfirmed}
+          onBlocked={() => { setBlockTarget(null); (onBlocked || onBack)(); }}
+          onClose={() => setBlockTarget(null)}
+        />
+      )}
 
       <div style={{ padding: "32px 34px", borderRadius: 24, background: "linear-gradient(135deg, " + C.greenMist + " 0%, " + C.sand + " 100%)", border: "1.5px solid " + C.fawn, marginBottom: 28 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 20, marginBottom: 24 }}>
-          {/* The profile is opened by name; the avatar comes from their listings. */}
           {/* 84px picture, then a 3px white band and a 1.5px outline of its
               own: 90px across as before; the margin keeps the layout. */}
-          <UserAvatar avatar={items.find(i => i.sellerAvatar)?.sellerAvatar} name={sellerName} size={84} decorative initialsBg={avatarBg(sellerName)} fontFamily={F.head} fontWeight={900} fontSize={32}
+          <UserAvatar avatar={person?.avatar || null} name={displayName} size={84} decorative initialsBg={avatarBg(displayName)} fontFamily={F.head} fontWeight={900} fontSize={32}
             ring={{ gap: 3, gapColor: C.paper, width: 1.5, color: C.fawn }}
             style={{ margin: 3 }}/>
           <div style={{ flex: 1 }}>
-            <h1 style={{ fontFamily: F.head, fontSize: 32, fontWeight: 900, color: C.ink, letterSpacing: "-0.025em", lineHeight: 1.1, marginBottom: 4 }}>{sellerName}</h1>
+            <h1 style={{ fontFamily: F.head, fontSize: 32, fontWeight: 900, color: C.ink, letterSpacing: "-0.025em", lineHeight: 1.1, marginBottom: 4 }}>{displayName}</h1>
             <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
               {avgRating != null && (
-                <span style={{ fontFamily: F.head, fontSize: 13, fontWeight: 800, color: C.amberDeep, display: "flex", alignItems: "center", gap: 4 }}><Star size={13} fill={C.amber} strokeWidth={0}/> {avgRating.toFixed(1)}</span>
+                <span style={{ fontFamily: F.head, fontSize: 13, fontWeight: 800, color: C.amberDeep, display: "flex", alignItems: "center", gap: 4 }}><Star size={13} fill={C.amber} strokeWidth={0}/> {avgRating.toFixed(1)}{person?.ratingCount ? " (" + person.ratingCount + ")" : ""}</span>
               )}
               <span style={{ fontFamily: F.head, fontSize: 13, fontWeight: 700, color: C.mink, display: "flex", alignItems: "center", gap: 4 }}><MapPin size={12}/> {sellerHood || "Nearby"}</span>
               {joinedYear != null && (
@@ -5657,9 +5776,13 @@ function RegularSellerProfile({ sellerName, onBack, onSelect, onClaimNow, savedI
         </div>
       </div>
 
-      <SectionHeader eyebrow="Current listings" title={"From " + firstName} subtitle={items.length + " item" + (items.length !== 1 ? "s" : "") + " available"}/>
+      <SectionHeader eyebrow="Current listings" title={"From " + firstName} subtitle={loadState === "ready" ? itemsCount + " item" + (itemsCount !== 1 ? "s" : "") + " available" : ""}/>
 
-      {items.length === 0 ? (
+      {loadState === "loading" ? (
+        <SectionSkeleton count={4}/>
+      ) : loadState === "missing" ? (
+        <EmptyState illustration={<EmptySellerIllustration/>} title="This profile isn't available" message="It may have been taken down. There's plenty more nearby." accent={C.amber}/>
+      ) : items.length === 0 ? (
         <EmptyState illustration={<EmptySellerIllustration/>} title={"No active listings from " + firstName} message="Their stand is empty right now. Check back soon — neighbours list new items every week." accent={C.amber}/>
       ) : (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 20 }}>
@@ -7086,8 +7209,17 @@ function MessagesPage({ user = null, accessToken = null, claims = [], onAcceptCo
     setMobileViewingId(conv.id);
   }
 
-  // ─── Report the listing (⋮ menu) ─────────────────────────────────────────
+  // ─── Report the listing, block the seller (⋮ menu) ──────────────────────
   const [reportOpen, setReportOpen] = useState(false);
+  // { userId, name, preconfirmed } while the block dialog is open (components/safety/BlockDialog).
+  const [blockTarget, setBlockTarget] = useState(null);
+  // Blocked: the conversation is hidden from both inboxes now (lib/blocks.ts),
+  // so back to the list; NotificationsContext reloads it.
+  function leaveAfterBlock() {
+    setBlockTarget(null);
+    setActiveId(null);
+    setMobileViewingId(null);
+  }
   async function submitReport({ reason, details }) {
     const target = active;
     await apiRequest("/api/submissions", {
@@ -7504,6 +7636,7 @@ function MessagesPage({ user = null, accessToken = null, claims = [], onAcceptCo
                       // have to show up for would hide where it's coordinated.
                       : { id: "archive", label: "Archive", icon: <Archive size={16}/>, onSelect: () => archiveThread(active), disabled: !!activeClaimByConv[active.id], hint: activeClaimByConv[active.id] ? "Finish or withdraw the claim first" : undefined },
                     { id: "report", label: "Report listing", icon: <Flag size={16}/>, onSelect: () => setReportOpen(true), danger: true },
+                    ...(active.seller?.id ? [{ id: "block", label: "Block " + publicName(active.seller.name), icon: <Ban size={16}/>, onSelect: () => setBlockTarget({ userId: active.seller.id, name: publicName(active.seller.name) }), danger: true }] : []),
                   ]}
                 />
               )}
@@ -7829,6 +7962,18 @@ function MessagesPage({ user = null, accessToken = null, claims = [], onAcceptCo
           subject={active.item.title}
           onSubmit={submitReport}
           onClose={() => setReportOpen(false)}
+          blockName={active.seller?.id ? publicName(active.seller.name) : undefined}
+          onReportedAndBlock={() => { setReportOpen(false); setBlockTarget({ userId: active.seller.id, name: publicName(active.seller.name), preconfirmed: true }); }}
+        />
+      )}
+      {blockTarget && (
+        <BlockDialog
+          userId={blockTarget.userId}
+          name={blockTarget.name}
+          token={accessToken}
+          preconfirmed={!!blockTarget.preconfirmed}
+          onBlocked={leaveAfterBlock}
+          onClose={() => setBlockTarget(null)}
         />
       )}
     </>
@@ -8719,6 +8864,7 @@ function SettingsPage({ user }) {
           ?section=notifications (alert emails' footer) scrolls here; the
           margin clears the sticky header. */}
       <div id="notifications" style={{ marginTop: 20, scrollMarginTop: 88 }}><NotificationSettings side="buyer" onSuccess={setToast}/></div>
+      <div style={{ marginTop: 20 }}><BlockedMembersSection onSuccess={setToast}/></div>
       <div style={{ marginTop: 20 }}><DeleteAccountSection/></div>
     </div>
   );
@@ -8906,7 +9052,9 @@ export default function DropYardBuyerDashboard({
       })
       .catch(() => { if (!cancelled) setSneakPeekFromApi([]); });
     return () => { cancelled = true; };
-  }, [accessToken, dropFlipTick]);
+    // itemsClaimsVersion: a block or unblock (lib/blocks.ts) changes whose
+    // queued items you see, as it does the feed above.
+  }, [accessToken, dropFlipTick, itemsClaimsVersion]);
   // For authed users, only show real API data — even if it's empty. The
   // hardcoded `sneakPeekItems` array is reserved for /preview/buyer-dashboard
   // (where there's no token) so real users never see fake content.
@@ -8914,7 +9062,9 @@ export default function DropYardBuyerDashboard({
     ? (Array.isArray(sneakPeekFromApi) ? sneakPeekFromApi : [])
     : sneakPeekItems;
   const [viewingItem, setViewingItem] = useState(null);
-  const [viewingSellerName, setViewingSellerName] = useState(null);
+  // { id, name } of the seller profile on screen: keyed by user id (two
+  // neighbours can share a display name).
+  const [viewingSeller, setViewingSeller] = useState(null);
   // The item detail a seller profile was opened FROM, so Back returns there
   // instead of dropping the buyer out to Discover. "View profile" has to
   // clear `viewingItem` (it outranks the profile — see BUG-080), which
@@ -9368,7 +9518,7 @@ export default function DropYardBuyerDashboard({
   const openClaimThread = (claim) => {
     if (!claim) return;
     const conversationId = claim.raw?.conversationId || null;
-    setViewingItem(null); setViewingSellerName(null); setSellerBackItem(null);
+    setViewingItem(null); setViewingSeller(null); setSellerBackItem(null);
     setOpenThread(conversationId ? { conversationId } : { itemId: claim.itemId, title: claim.t });
     setPage("messages");
   };
@@ -9377,7 +9527,7 @@ export default function DropYardBuyerDashboard({
   // loaded, and opening it in-app.
   const openThreadById = useCallback((conversationId) => {
     if (!conversationId) return;
-    setViewingItem(null); setViewingSellerName(null); setSellerBackItem(null);
+    setViewingItem(null); setViewingSeller(null); setSellerBackItem(null);
     setOpenThread({ conversationId });
     setPage("messages");
   }, []);
@@ -9409,7 +9559,7 @@ export default function DropYardBuyerDashboard({
     setClaims(prev => prev.filter(c => !(c.t === itemTitle && c.status === "offer-pending")));
   };
 
-  const resetNav = () => { setViewingItem(null); setViewingSellerName(null); setSellerBackItem(null); setViewingPreview(null); setShowSneakList(false); };
+  const resetNav = () => { setViewingItem(null); setViewingSeller(null); setSellerBackItem(null); setViewingPreview(null); setShowSneakList(false); };
 
   // A bell entry or toast for this side (NotificationsProvider.navigate):
   // open the thread, listing or tab it names. The other side's are handled by
@@ -9418,7 +9568,7 @@ export default function DropYardBuyerDashboard({
   useEffect(() => {
     if (!registerNavHandler) return;
     return registerNavHandler((target) => {
-      setViewingItem(null); setViewingSellerName(null); setSellerBackItem(null); setViewingPreview(null); setShowSneakList(false);
+      setViewingItem(null); setViewingSeller(null); setSellerBackItem(null); setViewingPreview(null); setShowSneakList(false);
       if (target.conversationId) {
         setOpenThread({ conversationId: target.conversationId });
         setPage("messages");
@@ -9445,22 +9595,22 @@ export default function DropYardBuyerDashboard({
             would sit on top of the page. */}
         <div style={{ position: "relative", zIndex: 1, maxWidth: 1280, margin: "0 auto", padding: isMobile ? "16px 16px calc(76px + env(safe-area-inset-bottom, 0))" : "24px 32px 64px" }}>
           {/* BUG-080 — nav stack: Discover → seller profile → item detail.
-              `viewingItem` now OUTRANKS `viewingSellerName`, so tapping a card
+              `viewingItem` now OUTRANKS `viewingSeller`, so tapping a card
               on a seller's profile opens the item (previously the profile kept
-              rendering and the click looked dead). `viewingSellerName` is left
+              rendering and the click looked dead). `viewingSeller` is left
               set underneath, so Back from the item returns to the profile
               rather than all the way out to Discover.
               The reverse direction — "View profile" from an item — clears
               `viewingItem` explicitly, otherwise the item would outrank the
               profile it's trying to open. */}
-          {viewingSellerName && !viewingItem && (
-            <RegularSellerProfile sellerName={viewingSellerName} onBack={() => { setViewingSellerName(null); if (sellerBackItem) { setViewingItem(sellerBackItem); setSellerBackItem(null); } }} onSelect={setViewingItem} onClaimNow={setClaimItem} savedIds={savedIds} onToggleSave={toggleSave} itemsSource={itemsForUI} state={dropState} currentUserId={user?.id || null} onSwitchRole={onSwitchRole}/>
+          {viewingSeller && !viewingItem && (
+            <RegularSellerProfile key={viewingSeller.id} sellerId={viewingSeller.id} sellerName={viewingSeller.name} onBack={() => { setViewingSeller(null); if (sellerBackItem) { setViewingItem(sellerBackItem); setSellerBackItem(null); } }} onSelect={setViewingItem} onClaimNow={setClaimItem} savedIds={savedIds} onToggleSave={toggleSave} state={dropState} currentUserId={user?.id || null} onSwitchRole={onSwitchRole} accessToken={accessToken} onBlocked={() => { setViewingSeller(null); setSellerBackItem(null); setViewingItem(null); }}/>
           )}
           {viewingItem && (
-            <ItemDetail item={viewingItem} onBack={() => setViewingItem(null)} onClaimComplete={handleClaimComplete} onGoToClaims={() => { setViewingItem(null); setViewingSellerName(null); setSellerBackItem(null); setPage("claims"); }}  onViewSeller={(name) => { setSellerBackItem(viewingItem); setViewingItem(null); setViewingSellerName(name); }} savedIds={savedIds} onToggleSave={toggleSave} accessToken={accessToken} onGoToMessages={(item) => { setViewingItem(null); setViewingSellerName(null); setSellerBackItem(null); if (item?.id) setOpenThread({ itemId: item.id, title: item.title }); setPage("messages"); }} onClaimCreated={handleClaimCreated} currentUserId={user?.id || null} onSwitchRole={onSwitchRole} myClaim={myClaimByItem.get(viewingItem.id) || null} onOpenClaimThread={openClaimThread}/>
+            <ItemDetail item={viewingItem} onBack={() => setViewingItem(null)} onClaimComplete={handleClaimComplete} onGoToClaims={() => { setViewingItem(null); setViewingSeller(null); setSellerBackItem(null); setPage("claims"); }}  onViewSeller={(seller) => { if (!seller?.id) return; setSellerBackItem(viewingItem); setViewingItem(null); setViewingSeller({ id: seller.id, name: seller.name }); }} savedIds={savedIds} onToggleSave={toggleSave} accessToken={accessToken} onGoToMessages={(item) => { setViewingItem(null); setViewingSeller(null); setSellerBackItem(null); if (item?.id) setOpenThread({ itemId: item.id, title: item.title }); setPage("messages"); }} onClaimCreated={handleClaimCreated} currentUserId={user?.id || null} onSwitchRole={onSwitchRole} myClaim={myClaimByItem.get(viewingItem.id) || null} onOpenClaimThread={openClaimThread} onBlocked={() => { setViewingItem(null); setViewingSeller(null); setSellerBackItem(null); }}/>
           )}
 
-          {!viewingItem && !viewingSellerName && (
+          {!viewingItem && !viewingSeller && (
             <>
               {page === "discover" && viewingPreview && (
                 <PreviewItemDetail item={viewingPreview} onBack={() => setViewingPreview(null)} savedPreview={peekSaved} togglePreview={peekToggle} currentUserId={user?.id || null}/>
