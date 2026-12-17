@@ -153,12 +153,14 @@ export function ClaimSteps({ steps, short = false, trim = false }: { steps: Clai
  * The paper price tag on a string, in the Discover sign's handwriting
  * (Caveat). Every amount is text; the hidden labels say what each one is.
  */
-export function PriceTag({ amount, amountLabel, strike = null, note = null, sold = false }: {
+export function PriceTag({ amount, amountLabel, strike = null, note = null, sold = false, free = false }: {
   amount: string;
   amountLabel: string;
   strike?: string | null;
   note?: string | null;
   sold?: boolean;
+  /** A $0 amount ("Free"): in the brand red, as everywhere a price shows. */
+  free?: boolean;
 }) {
   return (
     <div className={"dy-tag" + (sold ? " dy-tag--sold" : "")}>
@@ -174,7 +176,7 @@ export function PriceTag({ amount, amountLabel, strike = null, note = null, sold
           </span>
         )}
         {sold && <span className="dy-tag-sold" aria-hidden="true">Sold</span>}
-        <span className="dy-tag-amount"><span className="dy-cc-sr">{amountLabel + " "}</span>{amount}</span>
+        <span className={"dy-tag-amount" + (free ? " dy-tag-amount--free" : "")}><span className="dy-cc-sr">{amountLabel + " "}</span>{amount}</span>
       </div>
     </div>
   );

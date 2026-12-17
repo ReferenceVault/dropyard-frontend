@@ -1,6 +1,7 @@
 // What a bell entry says, and where it leads. Shared by the bell panel and the
 // toasts, so the two always word an event the same way.
 import type { AppNotification, NavTarget, Role } from "@/context/NotificationsContext";
+import { actorName } from "@/lib/memberName";
 
 export type Tone = "good" | "bad" | "info";
 
@@ -19,7 +20,10 @@ const money = (amount: number | null | undefined) => (typeof amount === "number"
 
 export function describeNotification(n: AppNotification): Described {
   const role = roleOf(n);
-  const who = n.actor?.name || (role === "seller" ? "A buyer" : "The seller");
+  // Someone who has since deleted their account keeps the name "Deleted
+  // user": "A former member withdrew their offer on …". The phone app says
+  // the same (lib/describeNotification.ts there).
+  const who = actorName(n.actor?.name, role === "seller" ? "A buyer" : "The seller");
   const what = n.item?.title || "an item";
   const amt = money(n.amount);
   // No thread to open: the buyer's Claims tab, or the seller's My items on

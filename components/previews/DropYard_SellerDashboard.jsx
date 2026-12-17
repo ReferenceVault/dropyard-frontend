@@ -23,6 +23,8 @@ import { TypeBadge, HistoryThumb, MonthGroup, Dot, StatGrid, PageHeader, newestF
 import { averageRating } from "@/components/history/averageRating";
 import { UserAvatar } from "@/components/UserAvatar";
 import { shortName } from "@/lib/avatar";
+import { closedReason, sortClosed } from "@/lib/closedListings";
+import { memberFirstName, memberName } from "@/lib/memberName";
 import { MessagesInboxHeader, tabDomId } from "@/components/messages/MessagesInboxHeader";
 import { ThreadRow } from "@/components/messages/ThreadRow";
 import { ClaimStatusPill } from "@/components/messages/ClaimStatusPill";
@@ -1444,7 +1446,7 @@ function Overview({ onNav, user, sellerItems = null, accessToken = null, goToIte
   // Overview's pickup rows): from the same items My items lists.
   const overviewBuyerNames = Object.fromEntries((Array.isArray(sellerItems) ? sellerItems : [])
     .filter((i) => i && i.activeClaim && i.activeClaim.status === "ACCEPTED" && i.activeClaim.buyer && i.activeClaim.buyer.name)
-    .map((i) => [i.id, i.activeClaim.buyer.name]));
+    .map((i) => [i.id, memberName(i.activeClaim.buyer.name)]));
   const shareItems = (Array.isArray(sellerItems) ? sellerItems : [])
     .filter((i) => i && i.status === "LIVE" && (i.placement === "DROP" || i.placement === "SHELF"))
     .map((i) => ({ id: i.id, t: i.title, price: i.price, layer: i.placement === "DROP" ? "drop" : "shelf", isBundle: !!i.isBundle, bundleContents: Array.isArray(i.bundleContents) ? i.bundleContents : [] }));
@@ -2933,10 +2935,10 @@ function QuestionsView({ onNav, accessToken = null, onQuestionsChanged = null })
 
                   {/* The question */}
                   <div style={{ display: "flex", alignItems: "flex-start", gap: 10, marginBottom: 13 }}>
-                    <UserAvatar avatar={q.askerAvatar} name={q.askerName || "Buyer"} size={28} decorative initialsBg={avatarBg(q.askerName || "Buyer")} fontFamily={F.head} fontSize={10}/>
+                    <UserAvatar avatar={q.askerAvatar} name={memberName(q.askerName, "Buyer")} size={28} decorative initialsBg={avatarBg(q.askerName || "Buyer")} fontFamily={F.head} fontSize={10}/>
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 3, flexWrap: "wrap" }}>
-                        <span style={{ fontFamily: F.head, fontSize: 12, fontWeight: 800, color: C.ink }}>{q.askerName || "Buyer"}</span>
+                        <span style={{ fontFamily: F.head, fontSize: 12, fontWeight: 800, color: C.ink }}>{memberName(q.askerName, "Buyer")}</span>
                         <span style={{ fontFamily: F.body, fontSize: 10, fontWeight: 600, color: C.ash }}>· {relativeTimeShort(q.createdAt)}</span>
                       </div>
                       <p style={{ fontFamily: F.body, fontSize: 13.5, fontWeight: 600, color: C.ink, lineHeight: 1.55 }}>{q.body}</p>
@@ -3077,7 +3079,7 @@ function adaptSellerItem(api) {
     // Only an ACCEPTED claim can be marked picked up — a PROPOSED one is
     // still a request the seller hasn't answered.
     activeClaimId:     api.activeClaim?.status === "ACCEPTED" ? api.activeClaim.id : null,
-    activeClaimBuyer:  api.activeClaim?.buyer?.name || "the buyer",
+    activeClaimBuyer:  memberName(api.activeClaim?.buyer?.name, "the buyer"),
     activeClaimBuyerAvatar: api.activeClaim?.buyer?.avatar || null,
     // For the pickup card: the buyer's suggested time (pickupWhen), the
     // conversation (Message buyer), and when the claim was made, which is
@@ -3128,14 +3130,14 @@ function adaptSellerItem(api) {
     soldElsewhere: !!api.soldElsewhereAt,
     // Buyers waiting behind an accepted sale (WAITLISTED), oldest first.
     waitlist: Array.isArray(api.waitlist)
-      ? api.waitlist.map(c => ({ id: c.id, buyer: c.buyer?.name || "Buyer", amount: typeof c.amount === "number" ? c.amount : api.price, conversationId: c.conversationId || null }))
+      ? api.waitlist.map(c => ({ id: c.id, buyer: memberName(c.buyer?.name, "Buyer"), amount: typeof c.amount === "number" ? c.amount : api.price, conversationId: c.conversationId || null }))
       : [],
     openClaims: Array.isArray(api.openClaims)
       ? api.openClaims.filter(c => c && c.status === "PROPOSED").map(c => ({
           id:              c.id,
           amount:          typeof c.amount === "number" ? c.amount : api.price,
           buyerId:         c.buyerId,
-          buyer:           c.buyer?.name || "Buyer",
+          buyer:           memberName(c.buyer?.name, "Buyer"),
           buyerAvatar:     c.buyer?.avatar || null,
           sellerCountered: !!c.lastAmountBy && c.lastAmountBy !== c.buyerId,
           at:              c.proposedAt || c.createdAt || null,
@@ -3220,7 +3222,34 @@ function ChipScrollRow({ scroll, selectedKey, ariaLabel, children }) {
 // Orders link, an Overview shortcut). The root remounts this view for each
 // such link, so they're only read once.
 // lastdrop: "From last Drop", the Overview's Post-Drop Listings "See all".
-const MY_ITEMS_FILTERS = new Set(["all", "draft", "queued", "live", "shelf", "pickups", "action", "sold", "lastdrop"]);
+// backonshelf: "Back on the Shelf", the Overview's "Give unsold items a fresh
+// start" cards and their "See all": exactly the Overview's list.
+// A closed listing (lib/closedListings.ts: taken down by DropYard, or removed)
+// for My items' Closed filter: the usual row shape, marked closed, with no
+// offers or waitlist (nothing can be done with it). adaptSellerItem drops
+// these, so they never reach the open list, its filters or its counts.
+function adaptClosedSellerItem(api) {
+  const reason = closedReason(api);
+  if (!reason) return null;
+  const base = adaptSellerItem({ ...api, status: "LIVE" });
+  if (!base) return null;
+  return {
+    ...base,
+    backendStatus: api.status,
+    closed: true,
+    closedReason: reason,
+    removedAt: api.removedAt || null,
+    updatedAt: api.updatedAt || null,
+    createdAt: api.createdAt || null,
+    isFree: api.price === 0,
+    openClaims: [],
+    waitlist: [],
+    activeClaimId: null,
+    soldPrice: null,
+  };
+}
+
+const MY_ITEMS_FILTERS = new Set(["all", "draft", "queued", "live", "shelf", "pickups", "action", "sold", "closed", "lastdrop", "backonshelf"]);
 // Older addresses and links: filter=offers was "Offers to review".
 const MY_ITEMS_FILTER_ALIASES = { offers: "action" };
 function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefresh = null, sellerItemsLoading, accessToken, onOpenThread = null, initialFilter = null, initialPickupWhen = null, initialSearch = null, highlightItemId = null }) {
@@ -3251,7 +3280,8 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
     closeDay: dropDayOf(schedule.closesAt), closeTime: dropTimeOf(schedule.closesAt),
   };
 
-  const [filter, setFilter] = useState(() => {
+  // The filter picked (or linked); `filter` below is the one in effect.
+  const [filterPicked, setFilter] = useState(() => {
     const f = MY_ITEMS_FILTER_ALIASES[initialFilter] || initialFilter;
     return f && MY_ITEMS_FILTERS.has(f) ? f : "all";
   });
@@ -3326,6 +3356,36 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
     }
   }, [sellerItems, usingBackend]);
 
+  // Closed listings (taken down by DropYard): only under the Closed filter,
+  // greyed out, newest first. Read-only, so straight from the server's list.
+  const closedItems = useMemo(
+    () => (usingBackend ? sortClosed(sellerItems.map(adaptClosedSellerItem).filter(Boolean)) : []),
+    [sellerItems, usingBackend],
+  );
+  // The Closed filter only exists while something is closed: once the last
+  // one is gone (or a link names it with none), All instead. Not while the
+  // list is still loading, so a refresh on ?filter=closed keeps it.
+  const filter = filterPicked === "closed" && closedItems.length === 0 && !(usingBackend && sellerItemsLoading) ? "all" : filterPicked;
+
+  // Back on the Shelf: the Overview's own list (GET /api/items/overview,
+  // attention.backOnShelf: unsold in the last Drop, now on the Shelf, no
+  // claim), so it shows exactly what the Overview's cards count. Fetched
+  // while the filter is on, again whenever the items change.
+  const [shelfIds, setShelfIds] = useState(null);
+  const wantShelf = filterPicked === "backonshelf";
+  const simulatedAt = cycle.simulatedDate ? now.toISOString() : null;
+  const simulatedAtRef = useRef(simulatedAt);
+  useEffect(() => { simulatedAtRef.current = simulatedAt; });
+  useEffect(() => {
+    if (!wantShelf || !accessToken) return;
+    let cancelled = false;
+    const at = simulatedAtRef.current ? "?at=" + encodeURIComponent(simulatedAtRef.current) : "";
+    apiRequest("/api/items/overview" + at, { token: accessToken })
+      .then((d) => { if (!cancelled) setShelfIds(((d && d.attention && d.attention.backOnShelf) || []).map((b) => b.itemId)); })
+      .catch(() => { if (!cancelled) setShelfIds([]); });
+    return () => { cancelled = true; };
+  }, [wantShelf, accessToken, sellerItems]);
+
   // API helpers wrapped around the existing local-state actions. Demo IDs
   // (string ids starting with "demo-") and missing accessToken short-circuit
   // so the standalone preview keeps working.
@@ -3371,6 +3431,8 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
     // (promoteItemsToLive on GET /api/items) the next time anyone browses.
     // The stored status lags, but buyers already see it in the Drop.
     // EditItemView applies the same rule.
+    // Taken down (or removed): only ever under Closed.
+    if (item.closed) return "closed";
     // Marked sold elsewhere: done, whatever else the item says.
     if (item.soldElsewhere) return "sold";
     // The backend's answer when there is one (lib/dropPlacement.ts), so My
@@ -3410,6 +3472,7 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
     shelf:   { label: "On the Shelf",                color: C.greenDeep, bg: C.greenMist,  border: C.green + "40" },
     claimed: { label: "Awaiting pickup",             color: C.ai,        bg: C.aiMist,     border: C.ai + "40" },
     sold:    { label: "Sold elsewhere",              color: C.ash,       bg: C.sand,       border: C.fawn },
+    closed:  { label: "Closed",                      color: C.ash,       bg: C.sand,       border: C.fawn },
   };
 
   // Filters follow the lifecycle. "Claimed" only shows up when there's at
@@ -3426,6 +3489,7 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
     ...items.filter(i => hasOffers(i) && !needsSeller(i)),
   ];
   const pickupItems = items.filter(i => lifecycleOf(i) === "claimed");
+  const backOnShelfItems = shelfIds ? shelfIds.map(id => items.find(i => i.id === id)).filter(Boolean) : [];
   // On the page's clock (?simulate= in development; the real time otherwise),
   // like the rest of My items.
   const pickupWhenOf = (i) => pickupWhen(i.activeClaimSlot, { now, since: i.activeClaimCreatedAt }).kind;
@@ -3450,7 +3514,9 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
     { id: "pickups", label: "Awaiting pickup" },
     { id: "draft",   label: "Drafts" },
     { id: "sold",    label: "Sold" },
-  ].filter(f => (f.id !== "live" || dropIsLive) && (f.id !== "sold" || items.some(i => lifecycleOf(i) === "sold")));
+    // Last, and only while something is closed (taken down by DropYard).
+    { id: "closed",  label: "Closed" },
+  ].filter(f => (f.id !== "live" || dropIsLive) && (f.id !== "sold" || items.some(i => lifecycleOf(i) === "sold")) && (f.id !== "closed" || closedItems.length > 0));
 
   const counts = {
     // All is what's still for sale or in progress: items sold elsewhere are
@@ -3466,6 +3532,10 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
     pickups: myItemsClaimedCount,
     action:  actionItems.length,
     lastdrop: items.filter(i => i.fromLastDrop).length,
+    backonshelf: backOnShelfItems.length,
+    // Counted here only: `items` never holds a closed listing, so All and
+    // the rest leave them out.
+    closed:  closedItems.length,
   };
   const pickupCounts = {
     all:      pickupItems.length,
@@ -3473,7 +3543,9 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
     upcoming: pickupItems.filter(i => pickupWhenOf(i) === "upcoming").length,
   };
 
-  const statusFiltered = filter === "all" ? items.filter(i => lifecycleOf(i) !== "sold")
+  const statusFiltered = filter === "closed" ? closedItems
+    : filter === "backonshelf" ? backOnShelfItems
+    : filter === "all" ? items.filter(i => lifecycleOf(i) !== "sold")
     : filter === "action" ? actionItems
     : filter === "pickups" ? (pickupWhenFilter === "all" ? pickupItems : pickupItems.filter(i => pickupWhenOf(i) === pickupWhenFilter))
     : filter === "lastdrop" ? items.filter(i => i.fromLastDrop)
@@ -3488,6 +3560,10 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
       ? (pickupWhenFilter === "today" ? ["Nothing to hand over today", "Pickups with a saved or suggested time for today show here."]
         : pickupWhenFilter === "upcoming" ? ["Nothing coming up", "Pickups with a saved or suggested time after today show here."]
         : ["Nothing awaiting pickup", "When you accept a claim, the item waits here until it's picked up."])
+      : filter === "closed"
+        ? ["No closed listings", "Listings taken down by DropYard show here."]
+      : filter === "backonshelf"
+        ? (shelfIds === null ? ["Loading\u2026", ""] : ["Nothing back on the Shelf", "Unsold items from the last Drop show here while they\u2019re on the Shelf with no claim."])
       : filter === "lastdrop"
         ? ["Nothing from the last Drop", "Items that were in the last live Drop, from the Drop and the Shelf, show here. Completed sales are in History."]
       : ["Nothing here yet", "Items with this status will appear here."];
@@ -3993,6 +4069,9 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
             {f.id === "all" && filter === "lastdrop" && (
               <FilterTag label="From last Drop" count={counts.lastdrop} selected clearable onSelect={() => setFilter("all")}/>
             )}
+            {f.id === "all" && filter === "backonshelf" && (
+              <FilterTag label="Back on the Shelf" count={counts.backonshelf} selected clearable onSelect={() => setFilter("all")}/>
+            )}
           </Fragment>
         ))}
       </ChipScrollRow>
@@ -4045,6 +4124,10 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
           const meta = lifecycleMeta[lc];
           const RS = width >= 640 ? ROW_SIZE.large : ROW_SIZE.phone;
           const pillSize = { fontSize: RS.pill, padding: RS.pillPad };
+          // A closed listing: greyed out, greyscale photo, "Closed · Taken
+          // down", and no actions (the API refuses relisting or deleting it).
+          // The name still opens it, on the item page's closed notice.
+          if (item.closed) return <ClosedItemRow item={item} RS={RS} pillSize={pillSize} compact={width < 400} onOpen={onView ? () => onView(item) : null}/>;
           const details = [rowStatusText(item, lc), item.cond.replace(" - ", " – ")];
           if (item.saves > 0) details.push(item.saves === 1 ? "1 save" : item.saves + " saves");
           // State B — an accepted claim: the pickup card (Image B).
@@ -4486,6 +4569,39 @@ const ROW_SIZE = {
   large: { pad: "18px 22px", gap: 20, thumb: 84, thumbRadius: 16, emoji: 40, name: 18, details: 14.5, detailsGap: 5, pill: 13, pillPad: "5px 12px", pillGap: 10, price: 22, strike: 14, menu: 42 },
 };
 // One pill size for status, bundle and free-pile labels.
+// One closed listing in My items (the Closed filter): the listed row's
+// layout, greyed out, with a greyscale photo and no ⋯ menu.
+function ClosedItemRow({ item, RS, pillSize, compact, onOpen }) {
+  const label = "Closed · " + (item.closedReason || "Taken down");
+  return (
+    <article aria-label={item.t + ", " + label} className="dy-closed-row" style={{ display: "flex", alignItems: "center", gap: RS.gap, padding: compact ? "14px" : RS.pad, borderRadius: 16, border: "1px solid " + ROW.border, background: C.sand, opacity: 0.7 }}>
+      <button type="button" tabIndex={-1} aria-hidden="true" onClick={() => onOpen && onOpen()}
+        style={{ width: RS.thumb, height: RS.thumb, borderRadius: RS.thumbRadius, background: ROW.thumb, border: "1px solid " + ROW.border, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, overflow: "hidden", padding: 0, cursor: onOpen ? "pointer" : "default" }}>
+        {item.photos && item.photos.length > 0 ? (
+          <img src={item.photos[0]} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", filter: "grayscale(1)" }}/>
+        ) : (
+          <span style={{ fontSize: RS.emoji, filter: "grayscale(1)" }}>{item.e}</span>
+        )}
+      </button>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <button type="button" onClick={() => onOpen && onOpen()} disabled={!onOpen} className="dy-row-name"
+          style={{ fontFamily: F.head, fontSize: RS.name, fontWeight: 700, color: ROW.ink, letterSpacing: "-0.01em", lineHeight: 1.3, background: "transparent", border: "none", padding: 0, cursor: onOpen ? "pointer" : "default", textAlign: "left", maxWidth: "100%", overflowWrap: "anywhere" }}>
+          {item.t}
+        </button>
+        <p style={{ marginTop: RS.detailsGap, fontFamily: F.body, fontSize: RS.details, fontWeight: 500, color: ROW.muted, lineHeight: 1.4 }}>
+          Nobody can claim it now · {item.cond.replace(" - ", " – ")}
+        </p>
+        <div style={{ marginTop: RS.pillGap, display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+          <span style={{ ...ROW_PILL, ...pillSize, whiteSpace: "normal", background: C.paper, color: C.ash, border: "1px solid " + C.fawn }}>{label}</span>
+        </div>
+      </div>
+      <p style={{ flexShrink: 0, alignSelf: "flex-start", fontFamily: F.head, fontSize: RS.price, fontWeight: 750, color: C.ash, letterSpacing: "-0.01em", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
+        {item.isFree ? "FREE" : "$" + item.price}
+      </p>
+    </article>
+  );
+}
+
 const ROW_PILL = { display: "inline-flex", alignItems: "center", gap: 5, fontFamily: F.head, fontSize: 11, fontWeight: 650, lineHeight: 1.2, padding: "3px 9px", borderRadius: 999, whiteSpace: "nowrap", maxWidth: "100%" };
 
 // ── Claim cards (My items) ─────────────────────────────────────────────────
@@ -4524,7 +4640,7 @@ function sortOpenOffers(claims) {
   const countered = claims.filter(c => c.sellerCountered).sort((a, b) => at(a) - at(b));
   return [...awaiting, ...countered];
 }
-const firstNameOf = (name) => String(name || "Buyer").trim().split(/\s+/)[0] || "Buyer";
+const firstNameOf = (name) => memberFirstName(name, "Buyer");
 const moneyText = (n) => (n === 0 ? "Free" : "$" + n);
 // "4 min ago", "2 hours ago", "yesterday" (the grey line and the tooltip).
 function agoText(iso) {
@@ -4737,7 +4853,7 @@ function OfferCard({ item, busyId = null, onOpen = null, menuActions = [], onAcc
           </p>
         </div>
         <div className="dy-cc-tagcell">
-          <PriceTag amount={moneyText(primary.amount)} amountLabel={view.label} strike={view.strike} note={view.note || null}/>
+          <PriceTag amount={moneyText(primary.amount)} amountLabel={view.label} strike={view.strike} note={view.note || null} free={primary.amount === 0}/>
         </div>
         <span className="dy-cc-divider" aria-hidden="true"/>
         <div className="dy-cc-actions">
@@ -4758,7 +4874,7 @@ function OfferCard({ item, busyId = null, onOpen = null, menuActions = [], onAcc
                     <span className="dy-cc-other-sub">{(c.sellerCountered ? "Your counter, waiting for " + firstNameOf(c.buyer) : offerLabel(c, listed)) + (ago ? " · " + ago : "")}</span>
                   </div>
                 </div>
-                <span className="dy-cc-other-amount">{moneyText(c.amount)}</span>
+                <span className="dy-cc-other-amount" style={c.amount === 0 ? { color: C.claret } : undefined}>{moneyText(c.amount)}</span>
                 <div className="dy-cc-actions">{actionsFor(c, true)}</div>
               </li>
             );
@@ -4874,7 +4990,7 @@ function PickupCard({ item, buyer, buyerAvatar = null, price, listed = null, pic
           )}
         </div>
         <div className="dy-cc-tagcell">
-          <PriceTag amount={priceLabel} amountLabel="Sold for" sold/>
+          <PriceTag amount={priceLabel} amountLabel="Sold for" sold free={price === 0}/>
         </div>
         <span className="dy-cc-divider" aria-hidden="true"/>
         <div className="dy-cc-actions">
@@ -5116,7 +5232,7 @@ function adaptSellerConversation(api, myId) {
     },
     buyer: {
       id:     api.otherUser?.id || api.buyerId || null,
-      name:   api.otherUser?.name || "Buyer",
+      name:   memberName(api.otherUser?.name, "Buyer"),
       hood:   api.otherUser?.neighborhood || "—",
       avatar: api.otherUser?.avatar || null,
       rating: 0,
@@ -5526,7 +5642,7 @@ function SellerMessagesView({ user = null, accessToken = null, convList: convLis
         method: "POST", token: accessToken,
         body: JSON.stringify({ rating: stars, text: note || undefined }),
       });
-      chatFlashOk("Thanks — your rating of " + (claim.buyer?.name || "the buyer") + " was saved.");
+      chatFlashOk("Thanks — your rating of " + memberName(claim.buyer?.name, "the buyer") + " was saved.");
     } catch (err) { chatFlashErr("save the rating", err); }
   }
 
@@ -6486,7 +6602,7 @@ function SellerMessagesView({ user = null, accessToken = null, convList: convLis
                 onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleSend(); } }}
                 aria-label="Message"
                 className="dy-field"
-                placeholder={"Reply to " + active.buyer.name.split(" ")[0] + "..."}
+                placeholder={"Reply to " + memberFirstName(active.buyer.name) + "..."}
                 disabled={sending}
                 style={{ flex: 1, minWidth: 0, minHeight: 44, padding: isMobile ? "9px 12px" : "10px 14px", borderRadius: 999, border: "1.5px solid " + C.smoke, fontFamily: F.body, fontSize: isMobile ? 16 : 14, fontWeight: 500, color: C.ink, background: C.paper }}
               />
@@ -6550,8 +6666,8 @@ function SellerMessagesView({ user = null, accessToken = null, convList: convLis
       {rateClaim && (
           <RateBuyerModal
             title="Item Picked Up!"
-            subtitle={(rateClaim.item?.title || "The item") + " — picked up by " + (rateClaim.buyer?.name || "the buyer")}
-            buyerName={rateClaim.buyer?.name}
+            subtitle={(rateClaim.item?.title || "The item") + " — picked up by " + memberName(rateClaim.buyer?.name, "the buyer")}
+            buyerName={rateClaim.buyer?.name ? memberName(rateClaim.buyer.name) : undefined}
             stars={rateStars} setStars={setRateStars}
             note={rateNote} setNote={setRateNote}
             onSubmit={() => submitChatRating({ skip: false })}
@@ -6649,7 +6765,7 @@ function HistoryTxRow({ tx, idx, isMobile = false, isOpen = false, onToggle = nu
             <div style={{ gridColumn: "1 / -1", padding: "10px 12px", borderRadius: 10, background: C.paper, border: "1px solid " + C.fawn }}>
               <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4 }}>
                 <MessageSquare size={11} aria-hidden="true" style={{ color: C.greenDeep }} strokeWidth={2.3}/>
-                <span style={{ fontFamily: F.head, fontSize: 10, fontWeight: 800, color: C.greenDeep, letterSpacing: "0.06em", textTransform: "uppercase" }}>{tx.buyer.split(" ")[0]}&rsquo;s review</span>
+                <span style={{ fontFamily: F.head, fontSize: 10, fontWeight: 800, color: C.greenDeep, letterSpacing: "0.06em", textTransform: "uppercase" }}>{memberFirstName(tx.buyer, "the buyer")}&rsquo;s review</span>
               </div>
               <p style={{ fontFamily: F.body, fontSize: 13, fontWeight: 500, color: C.ink, lineHeight: 1.5, fontStyle: "italic" }}>
                 &ldquo;{tx.review}&rdquo;
@@ -6662,7 +6778,7 @@ function HistoryTxRow({ tx, idx, isMobile = false, isOpen = false, onToggle = nu
             <div style={{ gridColumn: "1 / -1", padding: "10px 12px", borderRadius: 10, background: C.amberMist, border: "1px solid " + C.amber + "30" }}>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
                 <div>
-                  <p style={{ fontFamily: F.head, fontSize: 12, fontWeight: 800, color: C.amberDeep, letterSpacing: "0.02em" }}>Rate {tx.buyer.split(" ")[0]}</p>
+                  <p style={{ fontFamily: F.head, fontSize: 12, fontWeight: 800, color: C.amberDeep, letterSpacing: "0.02em" }}>Rate {memberFirstName(tx.buyer, "the buyer")}</p>
                   <p style={{ fontFamily: F.body, fontSize: 12, fontWeight: 500, color: C.mink, marginTop: 2 }}>Help other sellers — what was the buyer like?</p>
                 </div>
                 {/* Same look as the buyer's "Leave review": amber outline,
@@ -6675,7 +6791,7 @@ function HistoryTxRow({ tx, idx, isMobile = false, isOpen = false, onToggle = nu
           )}
           {tx.sellerRated && tx.sellerRating > 0 && (
             <div style={{ gridColumn: "1 / -1", padding: "8px 12px", borderRadius: 10, background: C.greenMist, border: "1px solid " + C.green + "20", display: "flex", alignItems: "center", gap: 8 }}>
-              <span style={{ fontFamily: F.head, fontSize: 10, fontWeight: 800, color: C.greenDeep, letterSpacing: "0.04em", textTransform: "uppercase" }}>You rated {tx.buyer.split(" ")[0]}</span>
+              <span style={{ fontFamily: F.head, fontSize: 10, fontWeight: 800, color: C.greenDeep, letterSpacing: "0.04em", textTransform: "uppercase" }}>You rated {memberFirstName(tx.buyer, "the buyer")}</span>
               <div role="img" aria-label={tx.sellerRating + " out of 5"} style={{ display: "flex", gap: 1 }}>
                 {[1,2,3,4,5].map(n => <Star key={n} size={11} aria-hidden="true" style={{ color: n <= tx.sellerRating ? C.amber : C.fawn }} fill={n <= tx.sellerRating ? C.amber : "none"}/>)}
               </div>
@@ -6758,7 +6874,7 @@ function SellerHistoryView({ embedded = false, accessToken = null }) {
       photos: Array.isArray(api.item?.photos) ? api.item.photos.filter(Boolean) : [],
       img:    CATEGORY_EMOJI[api.item?.category] || "\u{1F4E6}",
       cat:    ENUM_TO_CATEGORY_LABEL[api.item?.category] || "Other",
-      buyer:  api.buyer?.name || "Buyer",
+      buyer:  memberName(api.buyer?.name, "Buyer"),
       buyerAvatar: api.buyer?.avatar || null,
       hood:   api.buyer?.neighborhood || "—",
       date:   api.pickedUpAt || api.updatedAt || api.createdAt,
@@ -6966,8 +7082,10 @@ function ItemDetailView({ item, onBack, onEdit, accessToken: _accessToken }) {
   // reads the backend's placement the same way (lib/dropPlacement.ts). Without
   // one (an older response) it falls back to the stored placement.
   const dropIsLive = item.dropPlacement === "live";
-  const salePending = isPickupPending(item);
+  const closed = !!item.closed;
+  const salePending = !closed && isPickupPending(item);
   const lifecycle =
+    closed ? "closed" :
     salePending ? "claimed" :
     item.dropPlacement === "draft" ? "draft" :
     item.dropPlacement === "live" || item.dropPlacement === "queued" || item.dropPlacement === "shelf" ? item.dropPlacement :
@@ -6982,6 +7100,7 @@ function ItemDetailView({ item, onBack, onEdit, accessToken: _accessToken }) {
     live:   { label: "Live in Drop",                  bg: C.greenMist, color: C.greenDeep, border: C.green + "40" },
     shelf:  { label: "On the Shelf",                  bg: C.sand,      color: C.ink,       border: C.smoke },
     claimed: { label: "Awaiting pickup",              bg: C.aiMist,    color: C.ai,        border: C.ai + "40" },
+    closed: { label: "Closed · " + (item.closedReason || "Taken down"), bg: C.sand, color: C.ash, border: C.fawn },
   }[lifecycle];
   const editReasonId = "item-detail-edit-reason-" + item.id;
 
@@ -7001,7 +7120,8 @@ function ItemDetailView({ item, onBack, onEdit, accessToken: _accessToken }) {
               <Package size={10} strokeWidth={2.4}/> Bundle of {item.bundleCount || (item.bundleContents || []).length || 2}
             </span>
           )}
-          <button
+          {/* A closed listing can't be changed: no Edit, the notice below instead. */}
+          {!closed && <button
             onClick={salePending ? undefined : onEdit}
             disabled={salePending}
             aria-describedby={salePending ? editReasonId : undefined}
@@ -7009,12 +7129,21 @@ function ItemDetailView({ item, onBack, onEdit, accessToken: _accessToken }) {
             style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "8px 16px", borderRadius: 10, border: "none", cursor: salePending ? "not-allowed" : "pointer", opacity: salePending ? 0.5 : 1, fontFamily: F.head, fontSize: 13, fontWeight: 800, background: C.green, color: "#fff", boxShadow: "0 2px 0 " + C.greenDeep }}
           >
             Edit item
-          </button>
+          </button>}
           {salePending && (
             <span id={editReasonId} style={{ fontFamily: F.body, fontSize: 12, fontWeight: 600, color: C.mink }}>{SALE_PENDING_REASON}</span>
           )}
         </div>
       </div>
+
+      {closed && (
+        <div role="status" style={{ marginBottom: isMobile ? 14 : 18, padding: "12px 16px", borderRadius: 14, background: C.sand, border: "1px solid " + C.fawn }}>
+          <p style={{ fontFamily: F.head, fontSize: 14, fontWeight: 800, color: C.ink }}>This listing is closed</p>
+          <p style={{ marginTop: 2, fontFamily: F.body, fontSize: 13, fontWeight: 500, color: C.mink }}>
+            {item.closedReason === "Removed" ? "You removed it. Nobody can claim it now." : "DropYard took it down. Nobody can claim it now. Contact support if you think that\u2019s a mistake."}
+          </p>
+        </div>
+      )}
 
       {/* Title + meta */}
       <div style={{ marginBottom: isMobile ? 14 : 18 }}>
@@ -7036,7 +7165,7 @@ function ItemDetailView({ item, onBack, onEdit, accessToken: _accessToken }) {
         <div>
           <div style={{ position: "relative", aspectRatio: "4 / 3", width: "100%", borderRadius: 18, overflow: "hidden", border: "1px solid " + C.fawn, background: "linear-gradient(135deg, " + C.sand + ", " + C.fawn + ")", display: "flex", alignItems: "center", justifyContent: "center" }}>
             {hero ? (
-              <img src={hero} alt={item.t} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}/>
+              <img src={hero} alt={item.t} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", filter: closed ? "grayscale(1)" : undefined }}/>
             ) : (
               <span style={{ fontSize: 96 }}>{item.e}</span>
             )}

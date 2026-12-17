@@ -20,6 +20,30 @@ export function dropTime(iso: string): string {
   return new Date(iso).toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit", hour12: true });
 }
 
+// No-break spaces (client feedback: "ET" alone on the next line). A time and
+// its zone ("8:00 AM ET") never split, and the short date ("Sat, Dec 19")
+// stays whole, so a Drop line that has to wrap breaks before "at". The phone
+// app does the same (dropyard-mobile src/lib/sellerOverview.ts).
+export const NBSP = "\u00A0";
+/** Every space (including the narrow one some engines put before AM/PM) made a no-break space. */
+export const unbroken = (s: string): string => s.replace(/\s/g, NBSP);
+
+/** "Sat", "Sun" */
+export function dropDayShort(iso: string): string {
+  return new Date(iso).toLocaleDateString("en-US", { timeZone: TZ, weekday: "short" });
+}
+
+/** "at 8:00 AM", or "at 8:00 AM ET" with a zone: one unbreakable piece. */
+export function atDropTime(iso: string, zone?: string): string {
+  return unbroken(`at ${dropTime(iso)}${zone ? ` ${zone}` : ""}`);
+}
+
+/** "Sat, Dec 19 at 8:00 AM" (+ zone): a Drop card's date line, which can only wrap before "at". */
+export function dropDateTimeShort(iso: string, zone?: string): string {
+  const date = new Date(iso).toLocaleDateString("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric" });
+  return `${unbroken(date)} ${atDropTime(iso, zone)}`;
+}
+
 /** Days, hours and minutes until `target` (never negative). */
 export function countdownParts(target: number, now: number): { days: number; hours: number; minutes: number } {
   const ms = Math.max(0, target - now);

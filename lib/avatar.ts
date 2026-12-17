@@ -8,6 +8,8 @@
 // Anything missing or malformed is treated as INITIALS, so older payloads and
 // demo data render exactly as before.
 
+import { FORMER_MEMBER, isDeletedMember } from "@/lib/memberName";
+
 export type ResolvedAvatar =
   | { type: "PHOTO"; url: string }
   | { type: "PRESET"; presetId: string; url: string; label: string }
@@ -26,6 +28,9 @@ export interface AvatarPreset {
  * non-Latin first letters whole.
  */
 export function initialsOf(name?: string | null): string {
+  // A deleted account: none ("DU" would read as someone's). UserAvatar draws
+  // a plain outline instead.
+  if (isDeletedMember(name)) return "";
   const parts = (name ?? "").trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return "?";
   const first = Array.from(parts[0])[0] ?? "";
@@ -36,6 +41,7 @@ export function initialsOf(name?: string | null): string {
 
 /** Public pages show "First L.", never a full surname. */
 export function shortName(name?: string | null): string {
+  if (isDeletedMember(name)) return FORMER_MEMBER;
   const parts = (name ?? "").trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return "A neighbour";
   if (parts.length === 1) return parts[0];

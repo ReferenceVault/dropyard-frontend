@@ -49,6 +49,8 @@ import { inboxTime, messageTime, previewText, withDaySeparators } from "@/compon
 import { sellerLocationText } from "@/lib/sellerLocation";
 import { BARRHAVEN_NEIGHBOURHOODS } from "@/lib/barrhaven";
 import { isOwnListing } from "@/lib/ownListing";
+import { isSavedAvailable, savedSummary, savedUnavailableReason } from "@/lib/savedCount";
+import { isDeletedMember, memberFirstName, memberName } from "@/lib/memberName";
 import { placementAt, opensLabel } from "@/lib/dropPlacement";
 import { CategoryPicker } from "@/components/CategorySelect";
 import { CATEGORIES, QUICK_PICK_VALUES, categoryFor, categoryLabel, categoryEmoji, categoryValueFromLabel, matchesCategory } from "@/lib/categories";
@@ -151,7 +153,7 @@ function adaptBuyerConversation(api, myId) {
     },
     seller: {
       id:     api.otherUser?.id || api.sellerId || null,
-      name:   api.otherUser?.name || "Seller",
+      name:   memberName(api.otherUser?.name, "Seller"),
       hood:   api.otherUser?.neighborhood || "—",
       avatar: api.otherUser?.avatar || null,
       usesAI: false,
@@ -298,7 +300,7 @@ function adaptBuyerClaim(api, now = new Date()) {
     // Falls back to the item's listed price if the field is missing.
     price:         (typeof api.amount === "number" ? api.amount : api.item?.price) ?? 0,
     listedPrice:   api.item?.price ?? null,
-    seller:        api.seller?.name || "Seller",
+    seller:        memberName(api.seller?.name, "Seller"),
     sellerAvatar:  api.seller?.avatar || null,
     status:        uiStatus,
     date:          saved ? (isToday ? "Today" : saved.day) : null,
@@ -343,7 +345,7 @@ function adaptBuyerHistory(api) {
     origPrice: origPrice,
     img:       photos[0] || CATEGORY_EMOJI[api.item.category] || "📦",
     cat:       BUYER_ENUM_TO_CATEGORY[api.item.category] || "Other",
-    seller:    api.seller?.name || "Seller",
+    seller:    memberName(api.seller?.name, "Seller"),
     sellerAvatar: api.seller?.avatar || null,
     hood:      api.seller?.neighborhood || "—",
     date:      api.pickedUpAt || api.updatedAt || api.createdAt,
@@ -370,7 +372,7 @@ function adaptBuyerItem(api) {
     cat:           BUYER_ENUM_TO_CATEGORY[api.category]   || "Other",
     // The stored value the category filter compares (HOME → APPLIANCES_KITCHEN).
     catValue:      categoryFor(api.category).value,
-    seller:        api.seller?.name || "Neighbour",
+    seller:        memberName(api.seller?.name, "Neighbour"),
     sellerId:      api.seller?.id || null,
     // Photo / DropYard avatar / initials, resolved by the API.
     sellerAvatar:  api.seller?.avatar || null,
@@ -402,9 +404,17 @@ function adaptBuyerItem(api) {
     // whole modal only to be told the item was "no longer available".
     // RESERVED is the current name for CLAIMED; both are accepted so a stale
     // response during a rolling restart doesn't flip an item back to claimable.
+    // SOLD, ARCHIVED (taken down) and REMOVED are "closed": nobody can claim
+    // them. They used to fall through to "live", so a sold item on the Saved
+    // page wore a working Claim Now button.
     status:        (api.status === "CLAIMED" || api.status === "RESERVED") ? "claimed"
+                 :  (api.status === "SOLD" || api.status === "ARCHIVED" || api.status === "REMOVED") ? "closed"
                  :  api.status === "DRAFT"                                 ? "preview"
                  :                                                           "live",
+    // Why it's no longer available (Sold / Taken down / Removed / Reserved),
+    // or null: lib/savedCount.ts, the rule behind the Saved badge and the
+    // Saved page's groups, the phone app's too.
+    closedReason:  savedUnavailableReason(api),
     paymentMethod: BUYER_ENUM_TO_PAYMENT[api.paymentMethod] || "either",
     createdAt:     api.createdAt || null,
     // When it was queued into its Drop (null on the Shelf); see listedAgoLabel.
@@ -3669,7 +3679,7 @@ function SneakPeekListPage({ savedPreview, togglePreview, onPreviewItem, onBack,
                   <h3 style={type.title}>{item.t}</h3>
                   <p style={{ ...type.sellerRow, display: "flex", alignItems: "center", gap: 6 }}>
                     <UserAvatar avatar={item.sellerAvatar} name={item.seller} size={22} decorative initialsBg={avatarBg(item.seller)} fontFamily={CARD.font} fontWeight={700} fontSize={9}/>
-                    <span style={type.seller}>{item.seller.split(" ")[0]}</span>
+                    <span style={type.seller}>{memberFirstName(item.seller, "Seller")}</span>
                     <span style={type.place}>· {item.dist}</span>
                   </p>
                   <div style={{ display: "flex", alignItems: "baseline", gap: 6 }}>
@@ -3802,7 +3812,7 @@ function PreviewStrip({ savedPreview, togglePreview, onPreviewItem, onSeeAllPrev
 
                 <p style={{ ...type.sellerRow, display: "flex", alignItems: "center", gap: 6 }}>
                   <UserAvatar avatar={item.sellerAvatar} name={item.seller} size={22} decorative initialsBg={avatarBg(item.seller)} fontFamily={CARD.font} fontWeight={700} fontSize={9}/>
-                  <span style={type.seller}>{item.seller.split(" ")[0]}</span>
+                  <span style={type.seller}>{memberFirstName(item.seller, "Seller")}</span>
                   <span style={type.place}>· {item.dist}</span>
                 </p>
 
@@ -4670,6 +4680,7 @@ function toDetailItem(item) {
     createdAt: item.createdAt || item.raw?.createdAt || null,
     queuedAt: item.queuedAt || item.raw?.queuedAt || null,
     dropPlacement: item.dropPlacement || item.raw?.dropPlacement || null,
+    closedReason: item.closedReason ?? null,
     dropOpensAt: item.dropOpensAt || item.raw?.dropOpensAt || null,
     dropClosesAt: item.dropClosesAt || item.raw?.dropClosesAt || null,
     daysListed: typeof item.days === "number" ? item.days : null,
@@ -5021,7 +5032,12 @@ function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller,
   // backend refuses a claim in both cases, so the CTA is parked and the offer
   // hint under it would be describing a flow the buyer can't open. Computed
   // here rather than inside the CTA's IIFE so the hint can share it.
-  const notClaimable = item.status === "claimed" || isQueued;
+  const notClaimable = item.status === "claimed" || item.status === "closed" || isQueued;
+  // Sold, taken down or removed: a notice instead of the claim button (and no
+  // Ask). Reserved keeps its "Already claimed" button.
+  const closedNotice = item.closedReason === "Sold" ? "This item has sold. Nobody can claim it now."
+    : item.closedReason === "Taken down" || item.closedReason === "Removed" || item.status === "closed" ? "This listing is closed. Nobody can claim it now."
+    : null;
   // My own open claim on this item, if any — see myClaimState.
   const myClaimKind = isMyOwnItem ? null : myClaimState(myClaim);
   const myClaimUi = myClaimKind ? myClaimLabels(myClaimKind, myClaim, item.seller?.name, item.price) : null;
@@ -5380,7 +5396,7 @@ function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller,
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: 14, marginBottom: 14 }}>
                 {questions.map((qa) => {
-                  const askerName = qa.askerName || "Buyer";
+                  const askerName = memberName(qa.askerName, "Buyer");
                   const answered  = !!qa.answer;
                   // The seller who answered (feedback point 7): their own photo,
                   // chosen avatar or initials, "First L.", and a Seller badge
@@ -5450,7 +5466,8 @@ function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller,
                 >Messages</a>.</span>
               </p>
             )}
-            {!isMyOwnItem && !claimThread && (
+            {/* Not on a closed listing: nobody can claim it, so there's nothing to ask. */}
+            {!isMyOwnItem && !claimThread && !closedNotice && (
               <div style={{ marginTop: 6, padding: isMobile ? "16px 16px 18px" : "18px 20px", borderRadius: 14, background: QA_PROMPT_BG, border: "1px solid " + C.green + "33", display: "flex", flexDirection: isMobile ? "column" : "row", alignItems: isMobile ? "stretch" : "center", gap: isMobile ? 14 : 20 }}>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <p style={{ fontFamily: D.font, fontSize: 15, fontWeight: 700, color: C.ink, letterSpacing: "-0.01em" }}>Have a question about this item?</p>
@@ -5489,7 +5506,7 @@ function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller,
 
           {/* Seller row — inside the panel now, so it's a divider-separated
               row rather than a card nested in a card. */}
-          <button onClick={() => onViewSeller && seller?.id && onViewSeller({ id: seller.id, name: seller.name })} disabled={!seller?.id} style={{ width: "100%", textAlign: "left", display: "flex", alignItems: "center", gap: 12, padding: "16px 0", borderRadius: 0, border: "none", borderTop: D.border, borderBottom: D.border, background: "transparent", cursor: "pointer", marginBottom: 20 }}
+          <button onClick={() => onViewSeller && seller?.id && !isDeletedMember(seller.name) && onViewSeller({ id: seller.id, name: seller.name })} disabled={!seller?.id || isDeletedMember(seller.name)} style={{ width: "100%", textAlign: "left", display: "flex", alignItems: "center", gap: 12, padding: "16px 0", borderRadius: 0, border: "none", borderTop: D.border, borderBottom: D.border, background: "transparent", cursor: "pointer", marginBottom: 20 }}
             onMouseEnter={e => { e.currentTarget.style.background = C.sand; }}
             onMouseLeave={e => { e.currentTarget.style.background = "transparent"; }}>
             <UserAvatar avatar={seller.avatar} name={seller.name} size={44} decorative initialsBg={avatarBg(seller.name)} fontFamily={D.font} fontWeight={600} fontSize={15}/>
@@ -5562,6 +5579,10 @@ function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller,
                       <MessageCircle size={15} aria-hidden="true"/> {myClaimUi.link}
                     </a>
                   </>
+                ) : closedNotice ? (
+                  <div role="status" className="dy-closed-notice" style={{ padding: "14px 16px", borderRadius: 12, background: C.sand, border: "1px solid " + C.fawn, color: C.mink, fontFamily: D.font, fontSize: 14, fontWeight: 650, lineHeight: 1.45, display: "flex", alignItems: "center", gap: 10 }}>
+                    <Lock size={17} strokeWidth={2.2} aria-hidden="true" style={{ flexShrink: 0 }}/> {closedNotice}
+                  </div>
                 ) : (<>
                 {/* Primary claim CTA — works for all item types including Shelf.
                     Disabled for claimed items, and for Drop-pool items still in
@@ -5604,13 +5625,15 @@ function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller,
                 {/* Secondary row: Save + Ask. Not while a claim is in play:
                     buyer and seller talk in Messages then. */}
                 {!claimThread && (
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                <div style={{ display: "grid", gridTemplateColumns: closedNotice ? "1fr" : "1fr 1fr", gap: 8 }}>
                   <button onClick={toggleSave} style={{ padding: "11px 0", borderRadius: 12, border: "1px solid " + (saved ? C.claret : C.fawn), background: saved ? C.claretMist : C.paper, color: saved ? C.claret : C.mink, fontFamily: D.font, fontSize: 13, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}>
                     <Heart size={14} fill={saved ? C.claret : "none"}/> {saved ? "Saved" : "Save"}
                   </button>
-                  <button onClick={() => setShowAsk(true)} style={{ padding: "11px 0", borderRadius: 12, border: "1px solid " + C.fawn, background: C.paper, color: C.mink, fontFamily: D.font, fontSize: 13, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}>
-                    <MessageCircle size={14}/> Ask
-                  </button>
+                  {!closedNotice && (
+                    <button onClick={() => setShowAsk(true)} style={{ padding: "11px 0", borderRadius: 12, border: "1px solid " + C.fawn, background: C.paper, color: C.mink, fontFamily: D.font, fontSize: 13, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}>
+                      <MessageCircle size={14}/> Ask
+                    </button>
+                  )}
                 </div>
                 )}
               </>
@@ -5811,35 +5834,144 @@ function SavedPage({ savedIds, savedItems = null, onSelect, onClaimNow, onToggle
   const items = Array.isArray(savedItems)
     ? savedItems
     : (Array.isArray(itemsSource) ? itemsSource : allItems).filter(i => savedIds.has(i.id));
+  // "1 available · 6 saved": the header badge's rule (lib/savedCount.ts), so
+  // the two agree; sold, taken down, removed and reserved items are listed
+  // but not available. Demo items (no server item) count as available.
+  // The phone app's Saved tab: "Your pickups" first (reserved for this buyer:
+  // their claim was accepted; active for them, so not greyed, but not
+  // claimable, so not in the chip's or the badge's count), then the
+  // available items as ordinary cards, then "No longer available" (sold,
+  // taken down, removed, reserved for someone else), greyed.
+  const isAvailable = (i) => !i.raw || isSavedAvailable(i.raw);
+  const isMyPickup = (i) => !isAvailable(i) && i.closedReason === "Reserved" && claimedIds.has(i.id);
+  const pickups = items.filter(isMyPickup);
+  const available = items.filter(isAvailable);
+  const gone = items.filter(i => !isAvailable(i) && !isMyPickup(i));
+  const availableCount = available.length;
   return (
     <>
-      <PageBar onBack={onBack} title="Saved items" chipIcon={Heart} chip={items.length + " saved item" + (items.length !== 1 ? "s" : "")}/>
+      <PageBar onBack={onBack} title="Saved items" chipIcon={Heart} chip={savedSummary(availableCount, items.length)}/>
       {items.length === 0 ? (
         <EmptyState illustration={<EmptySavedIllustration/>} title="Nothing saved yet" message="Tap the heart on items you’re interested in — they’ll gather here so you can claim them when the Drop opens." cta="Browse Discover" onCtaClick={onBrowse} accent={C.amber}/>
       ) : (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 20 }}>
-          {items.map((i, idx) => i.unavailable ? <UnavailableSavedCard key={i.id} item={i} onRemove={() => onToggleSave && onToggleSave(i.id)}/> : <ItemCard key={i.id} item={i} saved={true} onToggleSave={onToggleSave} onOpen={() => onSelect(toDetailItem(i))} onClaimNow={() => onClaimNow && onClaimNow(toDetailItem(i))} index={idx} liveMode={state === "live"} claimedByMe={claimedIds.has(i.id)} purchasedByMe={purchasedIds.has(i.id)} offerPending={offeredIds.has(i.id)} myClaim={claimsByItem.get(i.id) || null} onOpenClaimThread={onOpenClaimThread} answerReady={answeredIds.has(i.id)} isOwn={isOwnListing(i, currentUserId)} onSwitchRole={onSwitchRole}/>)}
+        <div style={{ display: "flex", flexDirection: "column", gap: 32 }}>
+          {pickups.length > 0 && (
+            <section aria-labelledby="dy-saved-pickups" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+              <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+                <h2 id="dy-saved-pickups" style={{ fontFamily: F.head, fontSize: 18, fontWeight: 800, color: C.ink }}>Your pickups</h2>
+                <p style={{ fontFamily: F.body, fontSize: 13, fontWeight: 500, color: C.mink }}>Reserved for you</p>
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 20 }}>
+                {pickups.map((i) => (
+                  <PickupSavedCard key={i.id} item={i} claim={claimsByItem.get(i.id) || null}
+                    onOpenClaimThread={onOpenClaimThread}
+                    onOpenItem={() => onSelect(toDetailItem(i))}/>
+                ))}
+              </div>
+            </section>
+          )}
+          {available.length > 0 && (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 20 }}>
+              {available.map((i, idx) => <ItemCard key={i.id} item={i} saved={true} onToggleSave={onToggleSave} onOpen={() => onSelect(toDetailItem(i))} onClaimNow={() => onClaimNow && onClaimNow(toDetailItem(i))} index={idx} liveMode={state === "live"} claimedByMe={claimedIds.has(i.id)} purchasedByMe={purchasedIds.has(i.id)} offerPending={offeredIds.has(i.id)} myClaim={claimsByItem.get(i.id) || null} onOpenClaimThread={onOpenClaimThread} answerReady={answeredIds.has(i.id)} isOwn={isOwnListing(i, currentUserId)} onSwitchRole={onSwitchRole}/>)}
+            </div>
+          )}
+          {gone.length > 0 && (
+            <section aria-labelledby="dy-saved-gone" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+              <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+                <h2 id="dy-saved-gone" style={{ fontFamily: F.head, fontSize: 18, fontWeight: 800, color: C.ink }}>No longer available</h2>
+                <p style={{ fontFamily: F.body, fontSize: 13, fontWeight: 500, color: C.mink }}>Remove them from Saved any time</p>
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 20 }}>
+                {gone.map((i) => (
+                  <UnavailableSavedCard key={i.id} item={i}
+                    reason={i.closedReason || (i.unavailable ? "Removed" : "Unavailable")}
+                    mine={claimedIds.has(i.id) || purchasedIds.has(i.id)}
+                    onOpen={i.closedReason === "Removed" || i.unavailable ? null : () => onSelect(toDetailItem(i))}
+                    onRemove={() => onToggleSave && onToggleSave(i.id)}/>
+                ))}
+              </div>
+            </section>
+          )}
         </div>
       )}
     </>
   );
 }
 
-// A saved listing the seller removed: greyed, says so, and can be removed
-// from Saved. Nothing to open or claim.
-function UnavailableSavedCard({ item, onRemove }) {
+// A saved item reserved for this buyer (their claim was accepted): the top
+// of the Saved page, under "Your pickups", in colour with a green "Reserved
+// for you" pill. The card opens the claim's conversation in Messages (a real
+// ?conversation= link, handled in-app), or the item page if it has none.
+function PickupSavedCard({ item, claim, onOpenClaimThread, onOpenItem }) {
   const photo = item.photos && item.photos.length > 0 ? item.photos[0] : (typeof item.img === "string" && /^https?:/.test(item.img) ? item.img : null);
+  const conversationId = claim?.raw?.conversationId || null;
+  const href = conversationId ? "/buyer?mode=buyer&tab=messages&conversation=" + encodeURIComponent(conversationId) : undefined;
+  const open = (e) => {
+    if (e && (e.metaKey || e.ctrlKey || e.shiftKey || (typeof e.button === "number" && e.button !== 0))) return;
+    if (e) e.preventDefault();
+    if (conversationId && onOpenClaimThread) onOpenClaimThread(claim);
+    else onOpenItem();
+  };
+  const label = conversationId ? "Open in Messages" : "View item";
   return (
-    <article aria-label={item.t + ": no longer available"} style={{ borderRadius: 22, overflow: "hidden", border: "1px solid " + C.fawn, background: C.paper, display: "flex", flexDirection: "column" }}>
-      <div aria-hidden="true" style={{ position: "relative", aspectRatio: "4 / 3", background: C.sand, display: "flex", alignItems: "center", justifyContent: "center" }}>
+    <article className="dy-pickup-card" aria-label={item.t + ": reserved for you"} style={{ borderRadius: 22, overflow: "hidden", border: "1px solid " + C.green + "55", background: C.paper, display: "flex", flexDirection: "column" }}>
+      <div aria-hidden="true" onClick={open} style={{ position: "relative", aspectRatio: "4 / 3", background: C.sand, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
+        {photo
+          ? <img src={photo} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }}/>
+          : <Package size={40} style={{ color: C.smoke }}/>}
+      </div>
+      <div style={{ padding: "14px 16px 16px", display: "flex", flexDirection: "column", gap: 8, flex: 1 }}>
+        <span className="dy-pickup-pill" style={{ alignSelf: "flex-start", display: "inline-flex", alignItems: "center", gap: 5, fontFamily: F.head, fontSize: 11, fontWeight: 800, padding: "3px 10px", borderRadius: 999, background: C.greenMist, color: C.greenDeep, border: "1px solid " + C.green + "55" }}>
+          <Check size={12} strokeWidth={2.6} aria-hidden="true"/> Reserved for you
+        </span>
+        <p style={{ fontFamily: F.head, fontSize: 15, fontWeight: 700, color: C.ink, lineHeight: 1.3 }}>{item.t}</p>
+        <p style={{ fontFamily: F.body, fontSize: 12.5, fontWeight: 500, color: C.mink, lineHeight: 1.45 }}>Your claim was accepted. Pickup details are in Messages.</p>
+        {(() => {
+          const style = { marginTop: "auto", minHeight: 44, borderRadius: 12, border: "none", background: C.green, color: "#fff", fontFamily: F.head, fontSize: 13, fontWeight: 800, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6, textDecoration: "none" };
+          // A link to the conversation; with none, a button to the item page.
+          return href
+            ? <a href={href} onClick={open} className="dy-pickup-open" style={style}><MessageCircle size={15} aria-hidden="true"/> {label}</a>
+            : <button type="button" onClick={open} className="dy-pickup-open" style={style}>{label}</button>;
+        })()}
+      </div>
+    </article>
+  );
+}
+
+// A saved listing nobody can claim any more (lib/savedCount.ts): sold, taken
+// down by DropYard, removed by the seller, or reserved for another buyer.
+// Greyed, with the reason, no Claim or Offer, and Remove from Saved. Opens
+// the item page (which shows it closed), except a removed one, whose page is
+// gone.
+const UNAVAILABLE_NOTE = {
+  Sold:         "Someone else bought this one.",
+  "Taken down": "DropYard took this listing down.",
+  Removed:      "The seller removed this listing. Any conversation with them is still in Messages.",
+  Reserved:     "Another neighbour is picking this up. It may come back if they don't collect.",
+  Unavailable:  "Nobody can claim this listing now.",
+};
+const UNAVAILABLE_NOTE_MINE = {
+  Sold:     "You bought this one. It's in your History.",
+  Reserved: "Your claim was accepted. Pickup details are in Claims.",
+};
+function UnavailableSavedCard({ item, reason = "Unavailable", mine = false, onOpen = null, onRemove }) {
+  const photo = item.photos && item.photos.length > 0 ? item.photos[0] : (typeof item.img === "string" && /^https?:/.test(item.img) ? item.img : null);
+  const pill = reason === "Reserved" && mine ? "Reserved for you" : reason;
+  const note = (mine && UNAVAILABLE_NOTE_MINE[reason]) || UNAVAILABLE_NOTE[reason] || UNAVAILABLE_NOTE.Unavailable;
+  const open = onOpen ? (e) => { e.preventDefault(); onOpen(); } : undefined;
+  return (
+    <article className="dy-unavailable-card" aria-label={item.t + ": no longer available, " + pill.toLowerCase()} style={{ borderRadius: 22, overflow: "hidden", border: "1px solid " + C.fawn, background: C.paper, display: "flex", flexDirection: "column" }}>
+      <div aria-hidden="true" onClick={open} style={{ position: "relative", aspectRatio: "4 / 3", background: C.sand, display: "flex", alignItems: "center", justifyContent: "center", cursor: onOpen ? "pointer" : "default" }}>
         {photo
           ? <img src={photo} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", filter: "grayscale(1)", opacity: 0.45 }}/>
           : <Package size={40} style={{ color: C.smoke }}/>}
       </div>
       <div style={{ padding: "14px 16px 16px", display: "flex", flexDirection: "column", gap: 8, flex: 1 }}>
-        <span style={{ alignSelf: "flex-start", fontFamily: F.head, fontSize: 11, fontWeight: 800, padding: "3px 10px", borderRadius: 999, background: C.sand, color: C.mink, border: "1px solid " + C.fawn }}>No longer available</span>
-        <p style={{ fontFamily: F.head, fontSize: 15, fontWeight: 700, color: C.mink, lineHeight: 1.3 }}>{item.t}</p>
-        <p style={{ fontFamily: F.body, fontSize: 12.5, fontWeight: 500, color: C.mink, lineHeight: 1.45 }}>The seller removed this listing. Any conversation with them is still in Messages.</p>
+        <span className="dy-unavailable-pill" style={{ alignSelf: "flex-start", fontFamily: F.head, fontSize: 11, fontWeight: 800, padding: "3px 10px", borderRadius: 999, background: C.sand, color: C.mink, border: "1px solid " + C.fawn }}>{pill}</span>
+        {onOpen
+          ? <button type="button" onClick={open} className="dy-unavailable-title" style={{ all: "unset", cursor: "pointer", fontFamily: F.head, fontSize: 15, fontWeight: 700, color: C.mink, lineHeight: 1.3, textDecoration: "underline", textDecorationColor: C.fawn, textUnderlineOffset: 3 }}>{item.t}</button>
+          : <p style={{ fontFamily: F.head, fontSize: 15, fontWeight: 700, color: C.mink, lineHeight: 1.3 }}>{item.t}</p>}
+        <p style={{ fontFamily: F.body, fontSize: 12.5, fontWeight: 500, color: C.mink, lineHeight: 1.45 }}>{note}</p>
         <button type="button" onClick={onRemove} aria-label={"Remove " + item.t + " from Saved"}
           style={{ marginTop: "auto", minHeight: 44, borderRadius: 12, border: "1.5px solid " + C.fawn, background: C.paper, color: C.ink, fontFamily: F.head, fontSize: 13, fontWeight: 800, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6 }}>
           <X size={14} aria-hidden="true"/> Remove from Saved
@@ -6212,7 +6344,7 @@ function ClaimsPage({ claims, setClaims, onBrowse, onBack, onGoToMessages, onOpe
                     the actions. "Pickup today" is the pill now, not a strip. */}
                 {(() => {
                   const sellerShort = shortName(c.seller);
-                  const sellerFirst = sellerShort.split(" ")[0];
+                  const sellerFirst = memberFirstName(sellerShort, "Seller");
                   const fullPrice = typeof c.listedPrice === "number" && c.price >= c.listedPrice;
                   const AMBER = { bg: "#FFE4C4", color: "#8A4B00" };            // 5.6:1
                   const GREEN = { bg: C.greenMist, color: C.greenDeep };          // 6.2:1
@@ -9138,6 +9270,23 @@ export default function DropYardBuyerDashboard({
     // items the buyer had saved get refreshed with current state too.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accessToken, itemsClaimsVersion]);
+  // The header's Saved badge: saved items still available (live, on the
+  // Shelf or queued), by lib/savedCount.ts, the phone app's rule too. Sold,
+  // taken down, removed and reserved items stay on the Saved page but aren't
+  // counted, and drop out when the watchlist refetches (the claims sync
+  // above). An item just saved from somewhere `savedItems` doesn't hold yet
+  // counts: only an available item can be saved. The token-less preview
+  // counts its demo set.
+  const savedCount = useMemo(() => {
+    if (!accessToken) return savedIds.size;
+    const known = new Map(savedItems.map((it) => [it.id, it]));
+    let n = 0;
+    for (const id of savedIds) {
+      const it = known.get(id);
+      if (!it || !it.raw || isSavedAvailable(it.raw)) n++;
+    }
+    return n;
+  }, [accessToken, savedIds, savedItems]);
   // Sneak Peek "save for Saturday" — demo-only state now. For a signed-in
   // buyer the peek heart writes to the real watchlist (see `peekSaved` /
   // `peekToggle` below); this Set exists purely so /preview/buyer-dashboard,
@@ -9587,7 +9736,7 @@ export default function DropYardBuyerDashboard({
       <div style={{ minHeight: "100vh", background: C.page, color: C.ink, position: "relative" }}>
         <HillsBackdrop/>
         {reminderOpen && <DropReminderModal view={reminderView} accessToken={accessToken} onClose={() => setReminderOpen(false)} onSaved={setReminderView}/>}
-        <TopBar page={page} setPage={setPage} savedCount={savedIds.size} claimsCount={activeClaimsCount} messagesUnread={messagesUnreadCount} otherUnread={inbox?.unread.seller || 0} onSwitchRole={onSwitchRole} onReset={resetNav} user={user} onSignout={onSignoutRequest} dropState={dropState}/>
+        <TopBar page={page} setPage={setPage} savedCount={savedCount} claimsCount={activeClaimsCount} messagesUnread={messagesUnreadCount} otherUnread={inbox?.unread.seller || 0} onSwitchRole={onSwitchRole} onReset={resetNav} user={user} onSignout={onSignoutRequest} dropState={dropState}/>
 
         {/* position + z-index are load-bearing: HillsBackdrop is fixed with
             z-index 0, and a positioned element paints above unpositioned
@@ -9655,7 +9804,7 @@ export default function DropYardBuyerDashboard({
         <MobileBottomNav
           page={page}
           setPage={(p) => { resetNav(); setPage(p); }}
-          savedCount={savedIds.size}
+          savedCount={savedCount}
           claimsCount={activeClaimsCount}
           unreadCount={messagesUnreadCount}
           dropState={dropState}

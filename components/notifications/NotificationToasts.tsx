@@ -19,6 +19,7 @@ import { useSocketEvent } from "@/context/SocketContext";
 import { Z } from "@/lib/layers";
 import { MC, MF } from "@/components/messages/theme";
 import { describeNotification, isToastWorthy, type Tone } from "./describe";
+import { memberName } from "@/lib/memberName";
 
 interface ToastItem {
   key: string;
@@ -79,7 +80,7 @@ export function NotificationToasts() {
     if (!role || role === inbox.mode) return;
     if (role === "buyer" && inbox.sellerOnly) return;
     if (inbox.isConversationOpen(p.conversationId)) return;
-    const who = p.conversation?.sender?.name || "Someone";
+    const who = memberName(p.conversation?.sender?.name, "Someone");
     const what = p.conversation?.item?.title || "an item";
     const body = (m.body || "").trim() || (m.attachmentUrl ? "Photo" : "");
     push({

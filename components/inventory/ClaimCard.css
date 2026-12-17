@@ -120,6 +120,8 @@
 .dy-tag-strike { font-family: var(--font-caveat), "Segoe Print", cursive; font-size: 15px; font-weight: 700; line-height: 1; color: #5C4630; text-decoration: line-through; text-decoration-color: #B42318; text-decoration-thickness: 1.5px; }
 .dy-tag-note { font-size: 11px; font-weight: 650; color: #5C4630; }
 .dy-tag-amount { font-family: var(--font-caveat), "Segoe Print", cursive; font-size: 29px; font-weight: 700; line-height: 0.95; color: #3B2410; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* "Free" ($0): the brand red (--color-dy-red), large text on the tag paper. */
+.dy-tag-amount--free { color: #CC3B2A; }
 .dy-tag-sold { display: inline-block; margin-bottom: 1px; padding: 0 6px; border: 1.5px solid #B42318; border-radius: 4px; color: #B42318; font-size: 10px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; transform: rotate(4deg); }
 
 /* Tablet: the buttons go to a row of their own under photo · text · tag. */

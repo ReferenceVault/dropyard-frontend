@@ -15,6 +15,7 @@ import { useNotifications, type AppNotification, type NavTarget, type RawConvers
 import { ModalPortal } from "@/components/ModalPortal";
 import { ModalA11y } from "@/components/ModalA11y";
 import { UserAvatar } from "@/components/UserAvatar";
+import { memberName } from "@/lib/memberName";
 import { Z, SHEET_PANEL, dialogHead } from "@/lib/layers";
 import { MC, MF } from "@/components/messages/theme";
 import { inboxTime, previewText } from "@/components/messages/format";
@@ -311,7 +312,7 @@ function NotificationPanel({ headingId, onDone, sheet = false }: { headingId: st
                 {unreadThreads.map(({ c, role }) => {
                   const other = c.otherUser as { name?: string; avatar?: unknown } | null | undefined;
                   const item = c.item as { title?: string } | null | undefined;
-                  const name = other?.name || (role === "buyer" ? "Seller" : "Buyer");
+                  const name = memberName(other?.name, role === "buyer" ? "Seller" : "Buyer");
                   const count = c.unreadCount || 0;
                   const preview = previewText(c.lastMessage as Parameters<typeof previewText>[0]);
                   return (

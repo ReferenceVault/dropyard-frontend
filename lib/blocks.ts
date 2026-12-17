@@ -10,6 +10,7 @@
 // socket event.
 
 import { apiRequest } from "@/lib/api";
+import { FORMER_MEMBER, isDeletedMember } from "@/lib/memberName";
 import { notifyClaimsChanged } from "@/lib/claimSync";
 
 /** What blocking does, in the confirmation. */
@@ -73,6 +74,7 @@ export async function listBlockedMembers(token?: string | null): Promise<Blocked
 
 /** "Grace A.": how members appear to each other. */
 export function publicName(name: string | null | undefined): string {
+  if (isDeletedMember(name)) return FORMER_MEMBER;
   const parts = (name ?? "").trim().split(/\s+/).filter(Boolean);
   if (!parts.length) return "this member";
   if (parts.length === 1) return parts[0];

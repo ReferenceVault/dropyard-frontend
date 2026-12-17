@@ -14,9 +14,9 @@ import {
   Eye, FileText, Info, Leaf, MessageSquare, Package, Plus, Pointer, Share2, Tag, Truck, Users, Tags,
 } from "lucide-react";
 import { pickupWhen, savedSlotClock, tidyPickupTime } from "@/components/messages/claimStatus";
-import { buildAttention, overviewState, type AttentionRow, type OverviewStateInfo } from "./overviewState";
+import { attentionCount, buildAttention, overviewState, type AttentionRow, type OverviewStateInfo } from "./overviewState";
 import { useSellerOverview, type ListingCard, type ListingStatus, type SellerOverviewData } from "./useSellerOverview";
-import { compactDuration, countdownParts, dropDateTime, dropDay, dropTime, greetingFor, plural, timeAgo } from "./format";
+import { NBSP, atDropTime, compactDuration, countdownParts, dropDateTimeShort, dropDay, dropDayShort, greetingFor, plural, timeAgo } from "./format";
 import { SO, SO_FONT, SO_HAND } from "./theme";
 import { DROP_ZONE_ABBR } from "@/lib/dropCycle";
 import { co2KgEstimate } from "@/lib/impact";
@@ -36,12 +36,14 @@ const HERO_PHOTO = "/images/seller-overview/hero-placeholder.jpg";
 //   narrow < 1120px — tighter tiles, rows and snapshot; listing titles on two lines
 //   stack  <  900px — tiles 2×2, attention and listings one above the other,
 //                     snapshot title above its numbers, no 3D calendar
+//   wide   ≥ 1260px — room for the after-Drop card's 3D calendar beside the
+//                     one-line "Next Drop" (below it, the status text keeps the room)
 //   phone  <  600px — hero photo as a band under the text, Drop card stacked,
 //                     attention buttons full width, listings scroll sideways,
 //                     snapshot numbers one per row
-const NARROW_BELOW = 1120, STACK_BELOW = 900, PHONE_BELOW = 600;
-type Size = { narrow: boolean; stack: boolean; phone: boolean };
-const SizeCtx = createContext<Size>({ narrow: false, stack: false, phone: false });
+const WIDE_FROM = 1260, NARROW_BELOW = 1120, STACK_BELOW = 900, PHONE_BELOW = 600;
+type Size = { wide: boolean; narrow: boolean; stack: boolean; phone: boolean };
+const SizeCtx = createContext<Size>({ wide: false, narrow: false, stack: false, phone: false });
 const CALENDAR_ART = "/images/seller-overview/calendar-3d-placeholder.png";
 
 // ── Small shared pieces ──────────────────────────────────────────────────
@@ -60,10 +62,10 @@ function OrangeButton({ children, onClick, small = false, full = false }: { chil
   );
 }
 /** Outlined at rest; fills with the seller orange on hover (globals.css). */
-function OutlineButton({ children, onClick, small = false, full = false }: { children: ReactNode; onClick: () => void; small?: boolean; full?: boolean }) {
+function OutlineButton({ children, onClick, small = false, full = false, tight = false }: { children: ReactNode; onClick: () => void; small?: boolean; full?: boolean; tight?: boolean }) {
   return (
     <button type="button" onClick={onClick} className="dy-so-btn dy-so-btn--outline dy-so-btn--fill"
-      style={{ ...btnBase, ...(small ? { fontSize: 14, padding: "0 18px" } : {}), ...(full ? { width: "100%", whiteSpace: "normal" } : {}), border: "1.5px solid #F2B48E", background: "#fff", color: SO.orange }}>
+      style={{ ...btnBase, ...(small ? { fontSize: 14, padding: "0 18px" } : {}), ...(full ? { width: "100%", whiteSpace: "normal" } : {}), ...(tight ? { padding: "0 8px" } : {}), border: "1.5px solid #F2B48E", background: "#fff", color: SO.orange }}>
       {children}
     </button>
   );
@@ -118,7 +120,7 @@ function OverviewHero({ greeting, message, buttons }: { greeting: string; messag
 
 // ── The Drop card ────────────────────────────────────────────────────────
 
-function DropCard({ children, label }: { children: ReactNode; label: string }) {
+function DropCard({ children, label, art = true }: { children: ReactNode; label: string; art?: boolean }) {
   const { stack, phone } = useContext(SizeCtx);
   return (
     <section aria-label={label} style={{ background: SO.peach, border: "1px solid " + SO.peachLine, borderRadius: 22, padding: phone ? "18px 16px" : "20px 24px", display: "flex", flexDirection: phone ? "column" : "row", flexWrap: stack && !phone ? "wrap" : "nowrap", alignItems: phone ? "stretch" : "center", gap: phone ? 14 : 22 }}>
@@ -128,7 +130,7 @@ function DropCard({ children, label }: { children: ReactNode; label: string }) {
         </span>
       )}
       {children}
-      {!stack && <Image src={CALENDAR_ART} alt="" aria-hidden="true" width={86} height={82} style={{ flexShrink: 0, marginLeft: "auto", width: 86, height: "auto" }}/>}
+      {!stack && art && <Image src={CALENDAR_ART} alt="" aria-hidden="true" width={86} height={82} style={{ flexShrink: 0, marginLeft: "auto", width: 86, height: "auto" }}/>}
     </section>
   );
 }
@@ -156,7 +158,7 @@ function BeforeDropCard({ data, now }: { data: SellerOverviewData; now: number }
     <DropCard label="Next live Drop">
       <div style={{ flex: 1, minWidth: 0 }}>
         <p style={eyebrow}>Next live Drop</p>
-        <p style={{ ...dropTitle, marginTop: 6 }}>{dropDateTime(opens)}</p>
+        <p style={{ ...dropTitle, marginTop: 6 }}>{dropDateTimeShort(opens, DROP_ZONE_ABBR)}</p>
         <p style={dropBody}>List your items now so buyers can preview and save them before the Drop.</p>
       </div>
       <Divider/>
@@ -191,7 +193,7 @@ function DuringDropCard({ data, now, info }: { data: SellerOverviewData; now: nu
       </div>
       <Divider/>
       <div style={{ flex: 1, minWidth: 0 }}>
-        <p style={dropTitle}>Ends {dropDay(closes)} at {dropTime(closes)}</p>
+        <p style={dropTitle}>{`Ends${NBSP}${dropDayShort(closes)} ${atDropTime(closes, DROP_ZONE_ABBR)}`}</p>
         <p style={dropBody}>
           {n > 0
             ? `${n} of your items ${n === 1 ? "is" : "are"} in the live Drop. ${info.closing ? "Last hours: drop prices or make unsold items free." : "Buyers are claiming now."}`
@@ -211,12 +213,17 @@ function DuringDropCard({ data, now, info }: { data: SellerOverviewData; now: nu
 // Toronto time with "ET". A seller who had nothing in the Drop (tookPart
 // false) gets the same card with words that don't speak of "your items".
 function AfterDropCard({ data, info }: { data: SellerOverviewData; info: OverviewStateInfo }) {
-  const { stack, phone } = useContext(SizeCtx);
+  const { wide, stack, phone } = useContext(SizeCtx);
   const drop = info.afterDrop === "current" ? data.drops.current : data.drops.closed;
   const next = data.drops.next.liveStart;
-  const ended = `${dropDay(drop.closedStart)} at ${dropTime(drop.closedStart)} ${DROP_ZONE_ABBR}`;
+  // Full weekday (the line has room); "at 7:00 PM ET" never splits.
+  const ended = `${dropDay(drop.closedStart)} ${atDropTime(drop.closedStart, DROP_ZONE_ABBR)}`;
   return (
-    <DropCard label="Live Drop complete">
+    // Desktop: "Next Drop: Sat, Dec 26 at 8:00 AM ET" stays on one line (its
+    // column is as wide as the line), and below the wide layout the 3D
+    // calendar gives way so the status text beside it keeps its room.
+    // Stacked and phone layouts may wrap it, before "at" only.
+    <DropCard label="Live Drop complete" art={wide}>
       <div style={{ flexShrink: 0 }}>
         <p style={eyebrow}>Live Drop complete</p>
         <span style={{ display: "inline-flex", alignItems: "center", gap: 8, marginTop: 8, padding: "6px 18px 6px 12px", borderRadius: 12, background: SO.greenTint, color: SO.green, fontFamily: SO_FONT, fontSize: 20, fontWeight: 800, letterSpacing: "0.02em" }}>
@@ -238,10 +245,10 @@ function AfterDropCard({ data, info }: { data: SellerOverviewData; info: Overvie
         )}
       </div>
       {!stack && <Divider/>}
-      <div style={{ display: "flex", gap: 10, flexShrink: 0, ...(stack ? { flexBasis: "100%", paddingLeft: phone ? 0 : 98 } : { maxWidth: 250 }) }}>
+      <div style={{ display: "flex", gap: 10, flexShrink: 0, ...(stack ? { flexBasis: "100%", paddingLeft: phone ? 0 : 98 } : {}) }}>
         <CalendarDays aria-hidden="true" size={20} strokeWidth={2} style={{ color: SO.orange, flexShrink: 0, marginTop: 2 }}/>
         <div>
-          <p style={{ fontFamily: SO_FONT, fontSize: 16, fontWeight: 800, color: SO.ink, lineHeight: 1.3 }}>Next Drop: {dropDateTime(next)} {DROP_ZONE_ABBR}</p>
+          <p style={{ fontFamily: SO_FONT, fontSize: 16, fontWeight: 800, color: SO.ink, lineHeight: 1.3, whiteSpace: stack ? "normal" : "nowrap" }}>{`Next${NBSP}Drop:${NBSP}${dropDateTimeShort(next, DROP_ZONE_ABBR)}`}</p>
           <p style={{ ...dropBody, fontSize: 14 }}>Prepare items for next week.</p>
         </div>
       </div>
@@ -338,10 +345,61 @@ function rowView(r: AttentionRow, state: OverviewStateInfo["state"], now: number
   }
 }
 
+type ShelfRow = Extract<AttentionRow, { kind: "back_on_shelf" }>;
+const FRESH_START_MAX = 6;
+
+// Unsold items back on the Shelf after the Drop, as one block under the
+// urgent rows (client feedback: the same sentence on every item read as
+// noise). The header says it once; each card is the photo, the title, the
+// price and Improve Listing (the edit page). A grid that fits the card's
+// width (two across on a phone); past six, "See all N" opens My items'
+// Back on the Shelf filter. The app's OverviewParts.tsx FreshStart has the
+// same words.
+function FreshStart({ items, divider, actions }: { items: ShelfRow[]; divider: boolean; actions: SellerOverviewActions }) {
+  return (
+    <section aria-labelledby="so-fresh-heading" style={{ padding: "16px 0 6px", borderTop: divider ? "1px solid " + SO.line : "none" }}>
+      <h3 id="so-fresh-heading" style={{ fontFamily: SO_FONT, fontSize: 16, fontWeight: 800, color: SO.ink, lineHeight: 1.3 }}>Give unsold items a fresh start.</h3>
+      <p style={{ fontFamily: SO_FONT, fontSize: 14, fontWeight: 500, color: SO.text, lineHeight: 1.4, marginTop: 3 }}>Improve your chances of selling with clearer descriptions, better photos or a lower price.</p>
+      <ul style={{ listStyle: "none", display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(140px, 1fr))", gap: 12, marginTop: 12 }}>
+        {items.slice(0, FRESH_START_MAX).map((it) => {
+          const price = typeof it.price === "number" ? money(it.price) : null;
+          return (
+            <li key={it.key} style={{ display: "flex", flexDirection: "column", gap: 8, padding: 8, border: "1px solid " + SO.line, borderRadius: 14, background: "#fff", minWidth: 0 }}>
+              <button type="button" onClick={() => actions.goToItems("backonshelf", it.itemId)} aria-label={`${it.title}${price ? ", " + price : ""}. Open in My items`}
+                style={{ display: "flex", flexDirection: "column", gap: 6, padding: 0, border: "none", background: "transparent", textAlign: "left", cursor: "pointer", minWidth: 0 }}>
+                <span aria-hidden="true" style={{ width: "100%", aspectRatio: "4 / 3", borderRadius: 10, overflow: "hidden", background: SO.peach, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                  {it.photo
+                    // eslint-disable-next-line @next/next/no-img-element -- S3 photo URLs, as on the item cards
+                    ? <img src={it.photo} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }}/>
+                    : <Package size={24} strokeWidth={1.8} style={{ color: SO.orange }}/>}
+                </span>
+                <span style={{ fontFamily: SO_FONT, fontSize: 14, fontWeight: 600, color: SO.ink, lineHeight: 1.35, minHeight: "2.7em", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden", overflowWrap: "anywhere" }}>{it.title}</span>
+                {price && <span style={{ fontFamily: SO_FONT, fontSize: 15, fontWeight: 800, color: it.price === 0 ? SO.free : SO.ink }}>{price}</span>}
+              </button>
+              <div style={{ marginTop: "auto" }}><OutlineButton onClick={() => actions.editItem(it.itemId)} small full tight>Improve Listing</OutlineButton></div>
+            </li>
+          );
+        })}
+      </ul>
+      {items.length > FRESH_START_MAX && (
+        <button type="button" onClick={() => actions.goToItems("backonshelf")} aria-label={`See all ${items.length} unsold items back on the Shelf`} className="dy-so-link"
+          style={{ minHeight: 44, marginTop: 6, padding: "0 4px", border: "none", background: "transparent", color: SO.orange, fontFamily: SO_FONT, fontSize: 15, fontWeight: 700, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 6 }}>
+          See all {items.length} <ArrowRight aria-hidden="true" size={16}/>
+        </button>
+      )}
+    </section>
+  );
+}
+
 function AttentionList({ rows, state, now, actions, buyerNames }: { rows: AttentionRow[]; state: OverviewStateInfo["state"]; now: number; actions: SellerOverviewActions; buyerNames: Record<string, string> }) {
   const [expanded, setExpanded] = useState(false);
   const { narrow, phone } = useContext(SizeCtx);
-  const shown = expanded ? rows : rows.slice(0, 3);
+  // The urgent rows first, as they are; the unsold items after them, grouped.
+  // The count badge counts the group once (attentionCount); its See all, every item.
+  const count = attentionCount(rows);
+  const shelf = rows.filter((r): r is ShelfRow => r.kind === "back_on_shelf");
+  const urgent = rows.filter((r) => r.kind !== "back_on_shelf");
+  const shown = expanded ? urgent : urgent.slice(0, 3);
   return (
     <section aria-labelledby="so-attention-heading" style={{ ...cardStyle, padding: "22px 24px 14px", display: "flex", flexDirection: "column" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
@@ -349,7 +407,7 @@ function AttentionList({ rows, state, now, actions, buyerNames }: { rows: Attent
         <h2 id="so-attention-heading" style={{ fontFamily: SO_FONT, fontSize: 21, fontWeight: 800, letterSpacing: "-0.015em", color: SO.ink }}>Needs Your Attention</h2>
         {rows.length > 0 && (
           <span style={{ minWidth: 26, height: 26, padding: "0 7px", borderRadius: 999, background: SO.orange, color: "#fff", display: "inline-flex", alignItems: "center", justifyContent: "center", fontFamily: SO_FONT, fontSize: 14, fontWeight: 800 }}>
-            {rows.length}<span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0,0,0,0)" }}> {rows.length === 1 ? "item" : "items"}</span>
+            {count}<span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0,0,0,0)" }}> {count === 1 ? "item" : "items"}</span>
           </span>
         )}
       </div>
@@ -363,7 +421,7 @@ function AttentionList({ rows, state, now, actions, buyerNames }: { rows: Attent
             <p style={{ fontFamily: SO_FONT, fontSize: 14, color: SO.muted, marginTop: 2 }}>New claims, pickups and messages will show up here.</p>
           </div>
         </div>
-      ) : (
+      ) : shown.length === 0 ? null : (
         <ul style={{ listStyle: "none", marginTop: 10 }}>
           {shown.map((r, i) => {
             const v = rowView(r, state, now, actions, buyerNames);
@@ -390,12 +448,13 @@ function AttentionList({ rows, state, now, actions, buyerNames }: { rows: Attent
           })}
         </ul>
       )}
-      {rows.length > 3 && (
+      {urgent.length > 3 && (
         <button type="button" onClick={() => setExpanded((e) => !e)} aria-expanded={expanded} className="dy-so-link"
           style={{ alignSelf: "flex-start", minHeight: 44, marginTop: 2, padding: "0 4px", border: "none", background: "transparent", color: SO.orange, fontFamily: SO_FONT, fontSize: 15, fontWeight: 700, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 6 }}>
-          {expanded ? "Show fewer" : `See all ${rows.length}`} <ArrowRight aria-hidden="true" size={16} style={{ transform: expanded ? "rotate(-90deg)" : "rotate(90deg)" }}/>
+          {expanded ? "Show fewer" : `See all ${urgent.length}`} <ArrowRight aria-hidden="true" size={16} style={{ transform: expanded ? "rotate(-90deg)" : "rotate(90deg)" }}/>
         </button>
       )}
+      {shelf.length > 0 && <FreshStart items={shelf} divider={shown.length > 0} actions={actions}/>}
     </section>
   );
 }
@@ -525,11 +584,11 @@ function ListingsCard({ title, items, onSeeAll, onOpen, onListItem }: { title: s
                     {sold ? (
                       // What it sold for, dark; the asking price after it, smaller, grey and crossed out.
                       <span style={{ display: "flex", alignItems: "baseline", flexWrap: "wrap", columnGap: 8, marginTop: 4, fontFamily: SO_FONT }}>
-                        <span style={{ fontSize: narrow ? 19 : 21, fontWeight: 800, color: SO.ink }}>{money(sold.price)}</span>
+                        <span style={{ fontSize: narrow ? 19 : 21, fontWeight: 800, color: sold.price === 0 ? SO.free : SO.ink }}>{money(sold.price)}</span>
                         {sold.was !== null && <del style={{ fontSize: narrow ? 13 : 14, fontWeight: 600, color: SO.muted }}>{money(sold.was)}</del>}
                       </span>
                     ) : (
-                      <span style={{ display: "block", fontFamily: SO_FONT, fontSize: narrow ? 19 : 21, fontWeight: 800, color: SO.price, marginTop: 4 }}>{it.price === 0 ? "Free" : `$${it.price}`}</span>
+                      <span style={{ display: "block", fontFamily: SO_FONT, fontSize: narrow ? 19 : 21, fontWeight: 800, color: it.price === 0 ? SO.free : SO.price, marginTop: 4 }}>{it.price === 0 ? "Free" : `$${it.price}`}</span>
                     )}
                   </span>
                 </button>
@@ -617,14 +676,14 @@ export function SellerOverview({ firstName, accessToken, refreshKey, actions, bu
   if (info && info.changesAt !== changesAt) setChangesAt(info.changesAt);
 
   const rootRef = useRef<HTMLDivElement>(null);
-  const [size, setSize] = useState<Size>({ narrow: false, stack: false, phone: false });
+  const [size, setSize] = useState<Size>({ wide: false, narrow: false, stack: false, phone: false });
   useEffect(() => {
     const el = rootRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(([e]) => {
       const w = e.contentRect.width;
-      const next = { narrow: w < NARROW_BELOW, stack: w < STACK_BELOW, phone: w < PHONE_BELOW };
-      setSize((cur) => (cur.narrow === next.narrow && cur.stack === next.stack && cur.phone === next.phone ? cur : next));
+      const next = { wide: w >= WIDE_FROM, narrow: w < NARROW_BELOW, stack: w < STACK_BELOW, phone: w < PHONE_BELOW };
+      setSize((cur) => (cur.wide === next.wide && cur.narrow === next.narrow && cur.stack === next.stack && cur.phone === next.phone ? cur : next));
     });
     ro.observe(el);
     return () => ro.disconnect();

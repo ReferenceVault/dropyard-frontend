@@ -22,6 +22,8 @@ export const SO = {
   greenWash:   "#F1F8EE",
   greenLine:   "#DCEBD6",
   price:       "#2F7D32",
+  // "Free" ($0) prices: the brand red (--color-dy-red), as on the dashboards' cards; 4.97:1 on white.
+  free:        "#CC3B2A",
   purple:      "#7C3AED",
   purpleTint:  "#F1EAFE",
   shadow:      "0 1px 2px rgba(28,25,23,0.04), 0 4px 14px -6px rgba(28,25,23,0.08)",
