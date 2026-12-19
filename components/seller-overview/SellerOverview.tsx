@@ -11,12 +11,12 @@ import { createContext, useContext, useEffect, useRef, useState, type CSSPropert
 import Image from "next/image";
 import {
   AlarmClock, ArrowRight, BarChart3, Bell, Box, CalendarDays, Check, CheckCircle2, ChevronRight,
-  Eye, FileText, Info, Leaf, MessageSquare, Package, Plus, Pointer, Share2, Tag, Truck, Users, Tags,
+  Eye, FileText, Info, Leaf, MessageSquare, MessageSquareMore, Package, PencilLine, Plus, Pointer, Share2, Tag, Truck, User, Users, Tags, ArrowDown, Camera,
 } from "lucide-react";
 import { pickupWhen, savedSlotClock, tidyPickupTime } from "@/components/messages/claimStatus";
 import { buildAttention, overviewState, type AttentionRow, type OverviewStateInfo } from "./overviewState";
 import { useSellerOverview, type ListingCard, type ListingStatus, type SellerOverviewData } from "./useSellerOverview";
-import { compactDuration, countdownParts, dropDateTime, dropDay, dropTime, greetingFor, plural, timeAgo } from "./format";
+import { NBSP, atDropTime, compactDuration, countdownParts, dropDateTimeShort, dropDay, dropDayShort, greetingFor, plural } from "./format";
 import { SO, SO_FONT, SO_HAND } from "./theme";
 import { DROP_ZONE_ABBR } from "@/lib/dropCycle";
 import { co2KgEstimate } from "@/lib/impact";
@@ -36,12 +36,14 @@ const HERO_PHOTO = "/images/seller-overview/hero-placeholder.jpg";
 //   narrow < 1120px — tighter tiles, rows and snapshot; listing titles on two lines
 //   stack  <  900px — tiles 2×2, attention and listings one above the other,
 //                     snapshot title above its numbers, no 3D calendar
+//   wide   ≥ 1260px — room for the after-Drop card's 3D calendar beside the
+//                     one-line "Next Drop" (below it, the status text keeps the room)
 //   phone  <  600px — hero photo as a band under the text, Drop card stacked,
 //                     attention buttons full width, listings scroll sideways,
 //                     snapshot numbers one per row
-const NARROW_BELOW = 1120, STACK_BELOW = 900, PHONE_BELOW = 600;
-type Size = { narrow: boolean; stack: boolean; phone: boolean };
-const SizeCtx = createContext<Size>({ narrow: false, stack: false, phone: false });
+const WIDE_FROM = 1260, NARROW_BELOW = 1120, STACK_BELOW = 900, PHONE_BELOW = 600;
+type Size = { wide: boolean; narrow: boolean; stack: boolean; phone: boolean };
+const SizeCtx = createContext<Size>({ wide: false, narrow: false, stack: false, phone: false });
 const CALENDAR_ART = "/images/seller-overview/calendar-3d-placeholder.png";
 
 // ── Small shared pieces ──────────────────────────────────────────────────
@@ -60,24 +62,26 @@ function OrangeButton({ children, onClick, small = false, full = false }: { chil
   );
 }
 /** Outlined at rest; fills with the seller orange on hover (globals.css). */
-function OutlineButton({ children, onClick, small = false, full = false }: { children: ReactNode; onClick: () => void; small?: boolean; full?: boolean }) {
+function OutlineButton({ children, onClick, small = false, full = false, tight = false }: { children: ReactNode; onClick: () => void; small?: boolean; full?: boolean; tight?: boolean }) {
   return (
     <button type="button" onClick={onClick} className="dy-so-btn dy-so-btn--outline dy-so-btn--fill"
-      style={{ ...btnBase, ...(small ? { fontSize: 14, padding: "0 18px" } : {}), ...(full ? { width: "100%", whiteSpace: "normal" } : {}), border: "1.5px solid #F2B48E", background: "#fff", color: SO.orange }}>
+      style={{ ...btnBase, ...(small ? { fontSize: 14, padding: "0 18px" } : {}), ...(full ? { width: "100%", whiteSpace: "normal" } : {}), ...(tight ? { padding: "0 8px" } : {}), border: "1.5px solid #F2B48E", background: "#fff", color: SO.orange }}>
       {children}
     </button>
   );
 }
 const cardStyle: CSSProperties = { background: SO.card, border: "1px solid " + SO.line, borderRadius: 20, boxShadow: SO.shadow };
 
+/** A Needs-your-attention row's picture: the item photo, or an icon tile. 88px (80 on a phone), rounded. */
 function Thumb({ photo, icon: Icon = Package }: { photo: string | null; icon?: typeof Package }) {
-  const { narrow } = useContext(SizeCtx);
+  const { phone } = useContext(SizeCtx);
+  const size = phone ? 80 : 88;
   return (
-    <span aria-hidden="true" style={{ width: narrow ? 64 : 78, height: narrow ? 46 : 54, borderRadius: 9, flexShrink: 0, overflow: "hidden", background: SO.peach, display: "inline-flex", alignItems: "center", justifyContent: "center", border: "1px solid " + SO.line }}>
+    <span aria-hidden="true" style={{ width: size, height: size, borderRadius: 14, flexShrink: 0, overflow: "hidden", background: SO.peach, display: "inline-flex", alignItems: "center", justifyContent: "center", border: "1px solid " + SO.line }}>
       {photo
         // eslint-disable-next-line @next/next/no-img-element -- S3 photo URLs, as on the item cards
         ? <img src={photo} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }}/>
-        : <Icon size={22} strokeWidth={1.8} style={{ color: SO.orange }}/>}
+        : <Icon size={30} strokeWidth={1.8} style={{ color: SO.orange }}/>}
     </span>
   );
 }
@@ -118,7 +122,7 @@ function OverviewHero({ greeting, message, buttons }: { greeting: string; messag
 
 // ── The Drop card ────────────────────────────────────────────────────────
 
-function DropCard({ children, label }: { children: ReactNode; label: string }) {
+function DropCard({ children, label, art = true }: { children: ReactNode; label: string; art?: boolean }) {
   const { stack, phone } = useContext(SizeCtx);
   return (
     <section aria-label={label} style={{ background: SO.peach, border: "1px solid " + SO.peachLine, borderRadius: 22, padding: phone ? "18px 16px" : "20px 24px", display: "flex", flexDirection: phone ? "column" : "row", flexWrap: stack && !phone ? "wrap" : "nowrap", alignItems: phone ? "stretch" : "center", gap: phone ? 14 : 22 }}>
@@ -128,7 +132,7 @@ function DropCard({ children, label }: { children: ReactNode; label: string }) {
         </span>
       )}
       {children}
-      {!stack && <Image src={CALENDAR_ART} alt="" aria-hidden="true" width={86} height={82} style={{ flexShrink: 0, marginLeft: "auto", width: 86, height: "auto" }}/>}
+      {!stack && art && <Image src={CALENDAR_ART} alt="" aria-hidden="true" width={86} height={82} style={{ flexShrink: 0, marginLeft: "auto", width: 86, height: "auto" }}/>}
     </section>
   );
 }
@@ -156,7 +160,7 @@ function BeforeDropCard({ data, now }: { data: SellerOverviewData; now: number }
     <DropCard label="Next live Drop">
       <div style={{ flex: 1, minWidth: 0 }}>
         <p style={eyebrow}>Next live Drop</p>
-        <p style={{ ...dropTitle, marginTop: 6 }}>{dropDateTime(opens)}</p>
+        <p style={{ ...dropTitle, marginTop: 6 }}>{dropDateTimeShort(opens, DROP_ZONE_ABBR)}</p>
         <p style={dropBody}>List your items now so buyers can preview and save them before the Drop.</p>
       </div>
       <Divider/>
@@ -191,7 +195,7 @@ function DuringDropCard({ data, now, info }: { data: SellerOverviewData; now: nu
       </div>
       <Divider/>
       <div style={{ flex: 1, minWidth: 0 }}>
-        <p style={dropTitle}>Ends {dropDay(closes)} at {dropTime(closes)}</p>
+        <p style={dropTitle}>{`Ends${NBSP}${dropDayShort(closes)} ${atDropTime(closes, DROP_ZONE_ABBR)}`}</p>
         <p style={dropBody}>
           {n > 0
             ? `${n} of your items ${n === 1 ? "is" : "are"} in the live Drop. ${info.closing ? "Last hours: drop prices or make unsold items free." : "Buyers are claiming now."}`
@@ -211,12 +215,17 @@ function DuringDropCard({ data, now, info }: { data: SellerOverviewData; now: nu
 // Toronto time with "ET". A seller who had nothing in the Drop (tookPart
 // false) gets the same card with words that don't speak of "your items".
 function AfterDropCard({ data, info }: { data: SellerOverviewData; info: OverviewStateInfo }) {
-  const { stack, phone } = useContext(SizeCtx);
+  const { wide, stack, phone } = useContext(SizeCtx);
   const drop = info.afterDrop === "current" ? data.drops.current : data.drops.closed;
   const next = data.drops.next.liveStart;
-  const ended = `${dropDay(drop.closedStart)} at ${dropTime(drop.closedStart)} ${DROP_ZONE_ABBR}`;
+  // Full weekday (the line has room); "at 7:00 PM ET" never splits.
+  const ended = `${dropDay(drop.closedStart)} ${atDropTime(drop.closedStart, DROP_ZONE_ABBR)}`;
   return (
-    <DropCard label="Live Drop complete">
+    // Desktop: "Next Drop: Sat, Dec 26 at 8:00 AM ET" stays on one line (its
+    // column is as wide as the line), and below the wide layout the 3D
+    // calendar gives way so the status text beside it keeps its room.
+    // Stacked and phone layouts may wrap it, before "at" only.
+    <DropCard label="Live Drop complete" art={wide}>
       <div style={{ flexShrink: 0 }}>
         <p style={eyebrow}>Live Drop complete</p>
         <span style={{ display: "inline-flex", alignItems: "center", gap: 8, marginTop: 8, padding: "6px 18px 6px 12px", borderRadius: 12, background: SO.greenTint, color: SO.green, fontFamily: SO_FONT, fontSize: 20, fontWeight: 800, letterSpacing: "0.02em" }}>
@@ -238,10 +247,10 @@ function AfterDropCard({ data, info }: { data: SellerOverviewData; info: Overvie
         )}
       </div>
       {!stack && <Divider/>}
-      <div style={{ display: "flex", gap: 10, flexShrink: 0, ...(stack ? { flexBasis: "100%", paddingLeft: phone ? 0 : 98 } : { maxWidth: 250 }) }}>
+      <div style={{ display: "flex", gap: 10, flexShrink: 0, ...(stack ? { flexBasis: "100%", paddingLeft: phone ? 0 : 98 } : {}) }}>
         <CalendarDays aria-hidden="true" size={20} strokeWidth={2} style={{ color: SO.orange, flexShrink: 0, marginTop: 2 }}/>
         <div>
-          <p style={{ fontFamily: SO_FONT, fontSize: 16, fontWeight: 800, color: SO.ink, lineHeight: 1.3 }}>Next Drop: {dropDateTime(next)} {DROP_ZONE_ABBR}</p>
+          <p style={{ fontFamily: SO_FONT, fontSize: 16, fontWeight: 800, color: SO.ink, lineHeight: 1.3, whiteSpace: stack ? "normal" : "nowrap" }}>{`Next${NBSP}Drop:${NBSP}${dropDateTimeShort(next, DROP_ZONE_ABBR)}`}</p>
           <p style={{ ...dropBody, fontSize: 14 }}>Prepare items for next week.</p>
         </div>
       </div>
@@ -283,15 +292,27 @@ function StatTiles({ data, after }: { data: SellerOverviewData; after: boolean }
 
 // ── Needs Your Attention ─────────────────────────────────────────────────
 
-interface RowView { heading: string; detail: string; button: string; onAct: () => void; photo: string | null; icon?: typeof Package; open?: { label: string; onOpen: () => void } }
+// One row, as in the app (OverviewParts.tsx): the photo (or an icon tile),
+// the title (two lines at most), a small icon + one subline ("Sold to Issouf
+// C."), a chevron to where it lives in My items, and under it a soft-green
+// pill for the thing to do. `short` is the pill's words in a narrow card.
+interface RowView {
+  title: string;
+  sub: string;
+  subIcon: typeof Package;
+  pill: string;
+  short: string;
+  /** The pill's icon: a chat bubble when it opens a conversation. */
+  pillIcon: typeof Package;
+  onAct: () => void;
+  photo: string | null;
+  icon?: typeof Package;
+  open?: () => void;
+}
 
-// A pickup row's names: "Sold to Sarah M." and "Message Sarah" (the buyer's
-// name from the page's items; plain wording when it isn't known).
-function buyerOf(names: Record<string, string>, itemId: string): { sold: string; message: string } {
-  const name = (names[itemId] || "").trim();
-  return name
-    ? { sold: "Sold to " + name, message: "Message " + name.split(/\s+/)[0] }
-    : { sold: "Sold", message: "Message buyer" };
+/** The buyer's "First L." ("Former member" for a deleted account), by item id or claim id; null when not known. */
+function buyerName(names: Record<string, string>, id: string): string | null {
+  return (names[id] || "").trim() || null;
 }
 // When a pickup due today or past is: a saved time ("Pickup today, 6:00 PM",
 // "Pickup was Tue Dec 1, 6:00 PM") or the buyer's suggestion, labelled as one.
@@ -301,102 +322,222 @@ function pickupDue(slot: string, now: number): string {
   return "Buyer suggested: " + tidyPickupTime(slot);
 }
 
-function rowView(r: AttentionRow, state: OverviewStateInfo["state"], now: number, a: SellerOverviewActions, names: Record<string, string> = {}): RowView {
-  const before = state === "before";
-  const openItem = (itemId: string, title: string, filter: string | null = null) => ({ label: `Open ${title} in My items`, onOpen: () => a.goToItems(filter, itemId) });
+function rowView(r: AttentionRow, now: number, a: SellerOverviewActions, names: Record<string, string> = {}): RowView {
+  const inItems = (itemId: string, filter: string | null = null) => () => a.goToItems(filter, itemId);
+  const chat = (conversationId: string | null | undefined, filter: string, itemId: string) => () => (conversationId ? a.openThread(conversationId) : a.goToItems(filter, itemId));
   switch (r.kind) {
     case "closing":
-      return { heading: `Drop closes in ${compactDuration(Date.parse(r.closesAt), now)}`, detail: `${plural(r.count, "unsold item")} · drop prices or make ${r.count === 1 ? "it" : "them"} free`, button: "Lower prices", onAct: () => a.goToItems("live"), photo: null, icon: Tags };
+      return { title: `Drop closes in ${compactDuration(Date.parse(r.closesAt), now)}`, sub: `${plural(r.count, "unsold item")} · drop prices or make ${r.count === 1 ? "it" : "them"} free`, subIcon: Tags, pill: "Lower prices", short: "Lower prices", pillIcon: Tags, onAct: () => a.goToItems("live"), photo: null, icon: Tags };
     case "claim_review": {
-      const what = r.fullPrice ? "claim" : `offer of $${r.amount}`;
-      return before
-        ? { heading: r.title, detail: `New ${what} from a buyer`, button: "Review Claim", onAct: () => a.goToItems("action", r.itemId), photo: r.photo, open: openItem(r.itemId, r.title, "action") }
-        : { heading: r.fullPrice ? "New claim to review" : "New offer to review", detail: `${r.title} was ${r.fullPrice ? "claimed" : "offered on"} ${timeAgo(r.proposedAt, now)}`, button: "Review Claim", onAct: () => a.goToItems("action", r.itemId), photo: r.photo, open: openItem(r.itemId, r.title, "action") };
+      // The claim's buyer; the chat has Accept / Counter / Decline on its offer banner.
+      const who = buyerName(names, r.claimId);
+      const sub = r.fullPrice ? (who ? `Claim from ${who}` : "New claim") : `${who ? `Offer from ${who}` : "New offer"} · $${r.amount}`;
+      return { title: r.title, sub, subIcon: Tag, pill: "Review in messages", short: "Review", pillIcon: MessageSquareMore, onAct: chat(r.conversationId, "action", r.itemId), photo: r.photo, open: inItems(r.itemId, "action") };
     }
     // Pickups (feedback point 4): never "needs a pickup time". The time is
     // often agreed in Messages without being saved, so a row without one
     // just says who it's sold to and where to arrange it.
-    case "confirm_pickup":
-      return { heading: "Hand over " + r.title, detail: pickupDue(r.pickupSlot, now), button: "Confirm Pickup", onAct: () => a.confirmPickup(r), photo: r.photo, open: openItem(r.itemId, r.title, "pickups") };
+    case "confirm_pickup": {
+      const who = buyerName(names, r.itemId);
+      const kind = pickupWhen(r.pickupSlot, { now: new Date(now) }).kind;
+      const due = kind === "today" ? "Pickup today" : kind === "past" ? "Pickup overdue" : pickupDue(r.pickupSlot, now);
+      return { title: r.title, sub: who ? `${due} · ${who}` : due, subIcon: User, pill: "Confirm pickup", short: "Confirm pickup", pillIcon: CheckCircle2, onAct: () => a.confirmPickup(r), photo: r.photo, open: inItems(r.itemId, "pickups") };
+    }
     case "arrange_pickup": {
-      const act = () => (r.conversationId ? a.openThread(r.conversationId) : a.goToItems("pickups", r.itemId));
-      const who = buyerOf(names, r.itemId);
-      return { heading: "Hand over " + r.title, detail: who.sold + " · arrange pickup in Messages", button: who.message, onAct: act, photo: r.photo, open: openItem(r.itemId, r.title, "pickups") };
+      const who = buyerName(names, r.itemId);
+      return { title: r.title, sub: who ? `Sold to ${who}` : "Sold", subIcon: User, pill: "Arrange pickup in messages", short: "Arrange pickup", pillIcon: MessageSquareMore, onAct: chat(r.conversationId, "pickups", r.itemId), photo: r.photo, open: inItems(r.itemId, "pickups") };
     }
     case "back_on_shelf":
-      return { heading: "Unsold item can be improved", detail: `${r.title} moved back to the Shelf. Consider updating the listing.`, button: "Improve Listing", onAct: () => a.editItem(r.itemId), photo: r.photo, open: openItem(r.itemId, r.title) };
+      // Grouped under "Give unsold items a fresh start" (FreshStart); never a row.
+      return { title: r.title, sub: "Back on the Shelf", subIcon: Package, pill: "Improve listing", short: "Improve", pillIcon: PencilLine, onAct: () => a.editItem(r.itemId), photo: r.photo, open: inItems(r.itemId, "backonshelf") };
     case "missing_details": {
       const what = r.missing.includes("photo") && r.missing.includes("description") ? "a photo and a fuller description" : r.missing.includes("photo") ? "a photo" : "a fuller description";
-      return before
-        ? { heading: r.title, detail: `Update listing (missing ${what})`, button: "Edit Listing", onAct: () => a.editItem(r.itemId), photo: r.photo, open: openItem(r.itemId, r.title) }
-        : { heading: "Listing needs a quick update", detail: `${r.title} is ${state === "during" ? "live but " : ""}missing ${what}`, button: "Edit Listing", onAct: () => a.editItem(r.itemId), photo: r.photo, open: openItem(r.itemId, r.title) };
+      return { title: r.title, sub: `Missing ${what}`, subIcon: Info, pill: "Add details", short: "Add details", pillIcon: PencilLine, onAct: () => a.editItem(r.itemId), photo: r.photo, open: inItems(r.itemId) };
     }
     case "messages_waiting":
-      return { heading: "Buyers waiting for a reply", detail: `${plural(r.count, "conversation")} with new messages`, button: "Reply", onAct: () => a.nav("messages"), photo: null, icon: MessageSquare };
+      return { title: "Buyers waiting for a reply", sub: `${plural(r.count, "conversation")} with new messages`, subIcon: MessageSquare, pill: "Open messages", short: "Open messages", pillIcon: MessageSquareMore, onAct: () => a.nav("messages"), photo: null, icon: MessageSquare };
     case "drafts":
-      return { heading: "Drafts to finish", detail: `${plural(r.count, "draft")} not listed yet`, button: "Finish", onAct: () => a.goToItems("draft"), photo: null, icon: FileText };
+      return { title: "Drafts to finish", sub: `${plural(r.count, "draft")} not listed yet`, subIcon: PencilLine, pill: "Finish listing", short: "Finish", pillIcon: PencilLine, onAct: () => a.goToItems("draft"), photo: null, icon: FileText };
   }
 }
 
-function AttentionList({ rows, state, now, actions, buyerNames }: { rows: AttentionRow[]; state: OverviewStateInfo["state"]; now: number; actions: SellerOverviewActions; buyerNames: Record<string, string> }) {
-  const [expanded, setExpanded] = useState(false);
-  const { narrow, phone } = useContext(SizeCtx);
-  const shown = expanded ? rows : rows.slice(0, 3);
+function AttentionItem({ v, id, divider }: { v: RowView; id: string; divider: boolean }) {
+  const SubIcon = v.subIcon, PillIcon = v.pillIcon;
+  const body = (
+    <>
+      <Thumb photo={v.photo} icon={v.icon}/>
+      <span style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 5 }}>
+        <span id={id + "-title"} style={{ fontFamily: SO_FONT, fontSize: 17, fontWeight: 800, color: SO.ink, lineHeight: 1.3, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden", overflowWrap: "anywhere" }}>{v.title}</span>
+        <span id={id + "-sub"} style={{ display: "flex", alignItems: "center", gap: 6, fontFamily: SO_FONT, fontSize: 14, fontWeight: 500, color: SO.text, lineHeight: 1.4, minWidth: 0 }}>
+          <SubIcon aria-hidden="true" size={16} strokeWidth={2} style={{ color: SO.muted, flexShrink: 0 }}/>
+          <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>{v.sub}</span>
+        </span>
+      </span>
+      {v.open && <ChevronRight aria-hidden="true" size={22} strokeWidth={2.2} style={{ color: SO.ink, flexShrink: 0 }}/>}
+    </>
+  );
+  const rowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: 14, width: "100%", padding: 0, border: "none", background: "transparent", textAlign: "left", minWidth: 0 };
   return (
-    <section aria-labelledby="so-attention-heading" style={{ ...cardStyle, padding: "22px 24px 14px", display: "flex", flexDirection: "column" }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-        <Bell aria-hidden="true" size={24} strokeWidth={2} style={{ color: SO.orange }}/>
-        <h2 id="so-attention-heading" style={{ fontFamily: SO_FONT, fontSize: 21, fontWeight: 800, letterSpacing: "-0.015em", color: SO.ink }}>Needs Your Attention</h2>
-        {rows.length > 0 && (
-          <span style={{ minWidth: 26, height: 26, padding: "0 7px", borderRadius: 999, background: SO.orange, color: "#fff", display: "inline-flex", alignItems: "center", justifyContent: "center", fontFamily: SO_FONT, fontSize: 14, fontWeight: 800 }}>
-            {rows.length}<span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0,0,0,0)" }}> {rows.length === 1 ? "item" : "items"}</span>
+    <li style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 12, padding: "16px 0", borderTop: divider ? "1px solid " + SO.line : "none" }}>
+      {v.open
+        ? <button type="button" onClick={v.open} aria-label={`${v.title}, ${v.sub.replace(/\.$/, "")}. Open in My items`} className="dy-so-att-row" style={{ ...rowStyle, cursor: "pointer", borderRadius: 14 }}>{body}</button>
+        : <div style={rowStyle}>{body}</div>}
+      <button type="button" onClick={v.onAct} aria-label={v.pill} aria-describedby={id + "-title " + id + "-sub"} className="dy-so-pill">
+        <PillIcon aria-hidden="true" size={18} strokeWidth={2.2}/>
+        <span className="dy-so-pill-long">{v.pill}</span>
+        <span className="dy-so-pill-short" aria-hidden="true">{v.short}</span>
+        <ChevronRight aria-hidden="true" size={16} strokeWidth={2.6}/>
+      </button>
+    </li>
+  );
+}
+
+type ShelfRow = Extract<AttentionRow, { kind: "back_on_shelf" }>;
+const FRESH_SHOWN = 3;
+
+// The three tip chips and what each says (the app's OverviewParts.tsx, same words).
+const FRESH_TIPS = {
+  photos: { label: "Clearer photos", Icon: Camera, tip: "Clearer photos: daylight, a plain background, and one photo of any wear. The first photo is the cover." },
+  details: { label: "Better details", Icon: Tag, tip: "Better details: say the size, the brand and what\u2019s included, and be honest about any wear. Buyers trust what they can check." },
+  price: { label: "Lower price", Icon: ArrowDown, tip: "Lower price: a few dollars off often does it. Anyone who saved the item may hear about the drop." },
+} as const;
+type FreshTip = keyof typeof FRESH_TIPS;
+
+const softShadow = "0 1px 2px rgba(28,25,23,0.04), 0 10px 24px -12px rgba(28,25,23,0.16)";
+
+// Unsold items back on the Shelf after the Drop (the client's design, as the
+// app): a summary card (bell tile, "Needs your attention · 8", the sentence,
+// three tip chips that open a short tip; Lower price's has "Lower prices", My
+// items' Back on the Shelf filter), then the first three items as cards (photo,
+// title, chevron to the item in My items, "Update listing" to the edit page),
+// then "See all 8". With urgent rows in their own card above, the title is
+// "Back on The Shelf" (no second "Needs your attention").
+function FreshStart({ items, alone, actions }: { items: ShelfRow[]; alone: boolean; actions: SellerOverviewActions }) {
+  const [tip, setTip] = useState<FreshTip | null>(null);
+  const { phone } = useContext(SizeCtx);
+  const n = items.length;
+  const headingId = alone ? "so-attention-heading" : "so-fresh-heading";
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: phone ? 10 : 12 }}>
+      <section aria-labelledby={headingId} style={{ ...cardStyle, boxShadow: softShadow, padding: phone ? "18px 16px" : "22px 24px", display: "flex", flexDirection: "column", gap: 12 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <span aria-hidden="true" style={{ width: 44, height: 44, borderRadius: 12, background: SO.orangeTint, display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+            <Bell size={22} strokeWidth={2.2} style={{ color: SO.orange }}/>
           </span>
-        )}
-      </div>
-      {rows.length === 0 ? (
-        <div style={{ flex: 1, display: "flex", alignItems: "center", gap: 14, padding: "26px 4px 18px" }}>
-          <span aria-hidden="true" style={{ width: 48, height: 48, borderRadius: "50%", background: SO.greenTint, display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
-            <Check size={24} strokeWidth={2.4} style={{ color: SO.price }}/>
+          <h2 id={headingId} style={{ flex: 1, minWidth: 0, fontFamily: SO_FONT, fontSize: phone ? 20 : 22, fontWeight: 800, letterSpacing: "-0.015em", color: SO.ink, lineHeight: 1.2 }}>
+            {alone ? "Needs your attention" : "Back on The Shelf"}
+          </h2>
+          <span style={{ minWidth: 34, height: 34, padding: "0 9px", borderRadius: 999, background: SO.orange, color: "#fff", display: "inline-flex", alignItems: "center", justifyContent: "center", fontFamily: SO_FONT, fontSize: 16, fontWeight: 800, flexShrink: 0 }}>
+            {n}<span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0,0,0,0)" }}> {n === 1 ? "item" : "items"}</span>
           </span>
-          <div>
-            <p style={{ fontFamily: SO_FONT, fontSize: 16, fontWeight: 700, color: SO.ink }}>You&apos;re all caught up.</p>
-            <p style={{ fontFamily: SO_FONT, fontSize: 14, color: SO.muted, marginTop: 2 }}>New claims, pickups and messages will show up here.</p>
-          </div>
         </div>
-      ) : (
-        <ul style={{ listStyle: "none", marginTop: 10 }}>
-          {shown.map((r, i) => {
-            const v = rowView(r, state, now, actions, buyerNames);
+        <p style={{ fontFamily: SO_FONT, fontSize: 14, fontWeight: 500, color: SO.text, lineHeight: 1.45 }}>
+          {n === 1 ? "1 item is back on The Shelf. Clearer photos, a better description or a lower price could help it sell." : `${n} items are back on The Shelf. Clearer photos, better descriptions or lower prices could help them sell.`}
+        </p>
+        <div style={{ display: "flex", gap: 8 }}>
+          {(Object.keys(FRESH_TIPS) as FreshTip[]).map((k) => {
+            const t = FRESH_TIPS[k];
+            const on = tip === k;
             return (
-              <li key={r.key} style={phone
-                ? { display: "grid", gridTemplateColumns: "64px minmax(0, 1fr) 44px", columnGap: 12, rowGap: 10, alignItems: "center", padding: "14px 0", borderTop: i === 0 ? "none" : "1px solid " + SO.line }
-                : { display: "flex", alignItems: "center", gap: narrow ? 12 : 16, padding: "14px 0", borderTop: i === 0 ? "none" : "1px solid " + SO.line }}>
-                <Thumb photo={v.photo} icon={v.icon}/>
-                <div style={phone ? { gridColumn: 2, gridRow: 1, minWidth: 0 } : { flex: 1, minWidth: 0 }}>
-                  <p style={{ fontFamily: SO_FONT, fontSize: 16, fontWeight: 700, color: SO.ink, lineHeight: 1.3 }}>{v.heading}</p>
-                  <p style={{ fontFamily: SO_FONT, fontSize: 14, fontWeight: 500, color: SO.text, lineHeight: 1.4, marginTop: 3 }}>{v.detail}</p>
-                </div>
-                {phone
-                  ? <div style={{ gridColumn: "2 / 4", gridRow: 2 }}><OutlineButton onClick={v.onAct} small full>{v.button}</OutlineButton></div>
-                  : <OutlineButton onClick={v.onAct} small>{v.button}</OutlineButton>}
-                {v.open ? (
-                  <button type="button" onClick={v.open.onOpen} aria-label={v.open.label} className="dy-so-chevron"
-                    style={{ ...(phone ? { gridColumn: 3, gridRow: 1 } : {}), width: 44, height: 44, flexShrink: 0, borderRadius: 999, border: "none", background: "transparent", color: SO.ink, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
-                    <ChevronRight size={20} strokeWidth={2.2} aria-hidden="true"/>
-                  </button>
-                ) : <span aria-hidden="true" style={{ ...(phone ? { gridColumn: 3, gridRow: 1 } : {}), width: 44, flexShrink: 0 }}/>}
-              </li>
+              <button key={k} type="button" onClick={() => setTip(on ? null : k)} aria-expanded={on} aria-controls="so-fresh-tip" className="dy-so-tipchip"
+                style={{ flex: "1 1 0", minWidth: 0, minHeight: 44, display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6, padding: "6px 8px", borderRadius: 12, border: "1.5px solid " + (on ? SO.orange : SO.peachLine), background: SO.peach, color: SO.ink, fontFamily: SO_FONT, fontSize: phone ? 13 : 14, fontWeight: 700, lineHeight: 1.2, cursor: "pointer", textAlign: "center" }}>
+                <t.Icon aria-hidden="true" size={18} strokeWidth={2.2} style={{ color: SO.orange, flexShrink: 0 }}/>
+                <span>{t.label}</span>
+              </button>
             );
           })}
-        </ul>
-      )}
-      {rows.length > 3 && (
-        <button type="button" onClick={() => setExpanded((e) => !e)} aria-expanded={expanded} className="dy-so-link"
-          style={{ alignSelf: "flex-start", minHeight: 44, marginTop: 2, padding: "0 4px", border: "none", background: "transparent", color: SO.orange, fontFamily: SO_FONT, fontSize: 15, fontWeight: 700, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 6 }}>
-          {expanded ? "Show fewer" : `See all ${rows.length}`} <ArrowRight aria-hidden="true" size={16} style={{ transform: expanded ? "rotate(-90deg)" : "rotate(90deg)" }}/>
+        </div>
+        <div id="so-fresh-tip" role="note" aria-live="polite" style={tip ? { display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 10, padding: "10px 12px", borderRadius: 12, background: SO.page, border: "1px solid " + SO.line } : { display: "none" }}>
+          {tip && <p style={{ fontFamily: SO_FONT, fontSize: 14, color: SO.text, lineHeight: 1.45 }}>{FRESH_TIPS[tip].tip}</p>}
+          {tip === "price" && <OutlineButton onClick={() => actions.goToItems("backonshelf")} small>Lower prices</OutlineButton>}
+        </div>
+      </section>
+      <ul aria-label="Unsold items back on the Shelf" style={{ listStyle: "none", display: "flex", flexDirection: "column", gap: phone ? 10 : 12 }}>
+        {items.slice(0, FRESH_SHOWN).map((it) => (
+          <li key={it.key} style={{ ...cardStyle, boxShadow: SO.shadow, borderRadius: 16, padding: 12, display: "flex", gap: 12, alignItems: "stretch" }}>
+            <button type="button" onClick={() => actions.goToItems("backonshelf", it.itemId)} aria-hidden="true" tabIndex={-1}
+              style={{ width: phone ? 72 : 80, height: phone ? 72 : 80, flexShrink: 0, padding: 0, border: "none", borderRadius: 14, overflow: "hidden", background: SO.peach, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
+              {it.photo
+                // eslint-disable-next-line @next/next/no-img-element -- S3 photo URLs, as on the item cards
+                ? <img src={it.photo} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }}/>
+                : <Package size={26} strokeWidth={1.8} style={{ color: SO.orange }}/>}
+            </button>
+            <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 8 }}>
+              <button type="button" onClick={() => actions.goToItems("backonshelf", it.itemId)} aria-label={`${it.title}. Open in My items`} className="dy-so-att-row"
+                style={{ display: "flex", alignItems: "flex-start", gap: 8, padding: 0, border: "none", background: "transparent", textAlign: "left", cursor: "pointer", minWidth: 0 }}>
+                <span style={{ flex: 1, minWidth: 0, fontFamily: SO_FONT, fontSize: 15, fontWeight: 800, color: SO.ink, lineHeight: 1.3, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden", overflowWrap: "anywhere" }}>{it.title}</span>
+                <ChevronRight aria-hidden="true" size={20} strokeWidth={2.2} style={{ color: SO.ink, flexShrink: 0 }}/>
+              </button>
+              <button type="button" onClick={() => actions.editItem(it.itemId)} aria-label={`Update listing: ${it.title}`} className="dy-so-pill"
+                style={{ width: "100%", borderRadius: 12 }}>
+                <PencilLine aria-hidden="true" size={16} strokeWidth={2.2}/>
+                <span>Update listing</span>
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+      {n > FRESH_SHOWN && (
+        <button type="button" onClick={() => actions.goToItems("backonshelf")} aria-label={`See all ${n} unsold items back on the Shelf`} className="dy-so-link"
+          style={{ alignSelf: "flex-start", minHeight: 44, padding: "0 4px", border: "none", background: "transparent", color: SO.orange, fontFamily: SO_FONT, fontSize: 15, fontWeight: 700, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 6 }}>
+          See all {n} <ChevronRight aria-hidden="true" size={16}/>
         </button>
       )}
-    </section>
+    </div>
+  );
+}
+
+function AttentionList({ rows, now, actions, buyerNames }: { rows: AttentionRow[]; state: OverviewStateInfo["state"]; now: number; actions: SellerOverviewActions; buyerNames: Record<string, string> }) {
+  const [expanded, setExpanded] = useState(false);
+  const { phone } = useContext(SizeCtx);
+  // The urgent rows in their card; the unsold items in their own block below
+  // (FreshStart), or as the whole section when nothing urgent is waiting.
+  // The sidebar badge counts the group once (attentionCount); its card, every item.
+  const shelf = rows.filter((r): r is ShelfRow => r.kind === "back_on_shelf");
+  const urgent = rows.filter((r) => r.kind !== "back_on_shelf");
+  const shown = expanded ? urgent : urgent.slice(0, 3);
+  const fresh = shelf.length > 0 ? <FreshStart items={shelf} alone={urgent.length === 0} actions={actions}/> : null;
+  if (urgent.length === 0 && fresh) return fresh;
+  const count = urgent.length;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: phone ? 10 : 12 }}>
+      <section aria-labelledby="so-attention-heading" className="dy-so-att" style={{ ...cardStyle, padding: phone ? "18px 16px 10px" : "22px 24px 14px", display: "flex", flexDirection: "column", boxShadow: softShadow }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <span aria-hidden="true" style={{ width: 44, height: 44, borderRadius: 12, background: SO.orangeTint, display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+            <Bell size={22} strokeWidth={2.2} style={{ color: SO.orange }}/>
+          </span>
+          <span aria-hidden="true" style={{ width: 1, height: 28, background: SO.line, flexShrink: 0 }}/>
+          <h2 id="so-attention-heading" style={{ flex: 1, minWidth: 0, fontFamily: SO_FONT, fontSize: phone ? 21 : 23, fontWeight: 800, letterSpacing: "-0.015em", color: SO.ink, lineHeight: 1.2 }}>Needs your attention</h2>
+          {count > 0 && (
+            <span style={{ minWidth: 34, height: 34, padding: "0 9px", borderRadius: 999, background: SO.orange, color: "#fff", display: "inline-flex", alignItems: "center", justifyContent: "center", fontFamily: SO_FONT, fontSize: 16, fontWeight: 800, flexShrink: 0 }}>
+              {count}<span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0,0,0,0)" }}> {count === 1 ? "item" : "items"}</span>
+            </span>
+          )}
+        </div>
+        {count === 0 ? (
+          <div style={{ flex: 1, display: "flex", alignItems: "center", gap: 14, padding: "26px 4px 18px" }}>
+            <span aria-hidden="true" style={{ width: 48, height: 48, borderRadius: "50%", background: SO.greenTint, display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+              <Check size={24} strokeWidth={2.4} style={{ color: SO.price }}/>
+            </span>
+            <div>
+              <p style={{ fontFamily: SO_FONT, fontSize: 16, fontWeight: 700, color: SO.ink }}>You&apos;re all caught up.</p>
+              <p style={{ fontFamily: SO_FONT, fontSize: 14, color: SO.muted, marginTop: 2 }}>New claims, pickups and messages will show up here.</p>
+            </div>
+          </div>
+        ) : (
+          <ul style={{ listStyle: "none", marginTop: 8 }}>
+            {shown.map((r, i) => <AttentionItem key={r.key} id={"so-att-" + i} v={rowView(r, now, actions, buyerNames)} divider={i > 0}/>)}
+          </ul>
+        )}
+        {urgent.length > 3 && (
+          <button type="button" onClick={() => setExpanded((e) => !e)} aria-expanded={expanded} className="dy-so-link"
+            style={{ alignSelf: "flex-start", minHeight: 44, marginTop: 2, padding: "0 4px", border: "none", background: "transparent", color: SO.orange, fontFamily: SO_FONT, fontSize: 15, fontWeight: 700, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 6 }}>
+            {expanded ? "Show fewer" : `See all ${urgent.length}`} <ArrowRight aria-hidden="true" size={16} style={{ transform: expanded ? "rotate(-90deg)" : "rotate(90deg)" }}/>
+          </button>
+        )}
+      </section>
+      {fresh}
+    </div>
   );
 }
 
@@ -525,11 +666,11 @@ function ListingsCard({ title, items, onSeeAll, onOpen, onListItem }: { title: s
                     {sold ? (
                       // What it sold for, dark; the asking price after it, smaller, grey and crossed out.
                       <span style={{ display: "flex", alignItems: "baseline", flexWrap: "wrap", columnGap: 8, marginTop: 4, fontFamily: SO_FONT }}>
-                        <span style={{ fontSize: narrow ? 19 : 21, fontWeight: 800, color: SO.ink }}>{money(sold.price)}</span>
+                        <span style={{ fontSize: narrow ? 19 : 21, fontWeight: 800, color: sold.price === 0 ? SO.free : SO.ink }}>{money(sold.price)}</span>
                         {sold.was !== null && <del style={{ fontSize: narrow ? 13 : 14, fontWeight: 600, color: SO.muted }}>{money(sold.was)}</del>}
                       </span>
                     ) : (
-                      <span style={{ display: "block", fontFamily: SO_FONT, fontSize: narrow ? 19 : 21, fontWeight: 800, color: SO.price, marginTop: 4 }}>{it.price === 0 ? "Free" : `$${it.price}`}</span>
+                      <span style={{ display: "block", fontFamily: SO_FONT, fontSize: narrow ? 19 : 21, fontWeight: 800, color: it.price === 0 ? SO.free : SO.price, marginTop: 4 }}>{it.price === 0 ? "Free" : `$${it.price}`}</span>
                     )}
                   </span>
                 </button>
@@ -549,57 +690,68 @@ function ListingsCard({ title, items, onSeeAll, onOpen, onListItem }: { title: s
 // Both are estimates and say so, with how they're worked out in the tip.
 interface SnapshotImpact { value: number; unit: "lb" | "kg"; label: string; tip: string }
 
+// Your Selling Snapshot (the client's design, as the app's OverviewParts.tsx):
+// a white card; the green chart tile, the title and the period; a thin line;
+// then three tinted tiles in one row at every width: items sold (peach, tag),
+// kept out of landfill (green, leaf, with the estimate's ⓘ: hover or tap
+// shows the same explanation under the tiles), neighbours helped (peach,
+// people). Numbers stay on one line, shrinking a little on narrow cards;
+// labels may wrap.
 function SellingSnapshot({ period, first, items, impact, neighbours, after }: { period: string; first: { value: number; label: string }; items: number; impact: SnapshotImpact; neighbours: number; after: boolean }) {
   const [tip, setTip] = useState(false);
-  const { narrow, stack, phone } = useContext(SizeCtx);
-  const stat = (icon: ReactNode, value: ReactNode, label: ReactNode, first = false) => (
-    <div style={phone
-      ? { display: "flex", alignItems: "center", gap: 14, padding: "12px 0", borderTop: first ? "none" : "1px solid " + SO.greenLine, minWidth: 0 }
-      : { display: "flex", alignItems: "center", gap: narrow ? 10 : 14, padding: `0 ${narrow ? 14 : 24}px 0 ${stack && first ? 0 : narrow ? 14 : 24}px`, borderLeft: stack && first ? "none" : "1px solid " + SO.greenLine, flex: 1, minWidth: 0 }}>
+  const { narrow, phone } = useContext(SizeCtx);
+  const firstLabel = first.value === 1 ? first.label.replace(/^Items /, "Item ") : first.label;
+  const neighbourLabel = neighbours === 1 ? "Neighbour helped" : "Neighbours helped";
+  // Sized to the tile (a container query unit), so "~1,250 lb est." fits a phone's third of the card.
+  const valueSize = `clamp(14px, 19cqi, ${phone ? 24 : narrow ? 26 : 30}px)`;
+  const tile = (tone: "peach" | "green", icon: ReactNode, value: ReactNode, label: ReactNode) => (
+    <li style={{ containerType: "inline-size", flex: "1 1 0", minWidth: 0, display: "flex", flexDirection: "column", alignItems: "center", gap: phone ? 4 : 6, padding: phone ? "12px 6px" : "18px 12px", borderRadius: 16, background: tone === "peach" ? SO.peach : SO.greenWash, textAlign: "center" }}>
       {icon}
-      <div style={{ minWidth: 0 }}>
-        <p style={{ fontFamily: SO_FONT, fontSize: narrow ? 23 : 26, fontWeight: 800, color: SO.ink, lineHeight: 1.05 }}>{value}</p>
-        <p style={{ fontFamily: SO_FONT, fontSize: narrow ? 14 : 15, fontWeight: 500, color: SO.text, marginTop: 3, whiteSpace: narrow && !stack ? "nowrap" : "normal" }}>{label}</p>
-      </div>
-    </div>
+      <p style={{ fontFamily: SO_FONT, fontSize: valueSize, fontWeight: 800, color: SO.ink, lineHeight: 1.15, whiteSpace: "nowrap", maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis" }}>{value}</p>
+      <div style={{ fontFamily: SO_FONT, fontSize: phone ? 13 : 15, fontWeight: 500, color: SO.text, lineHeight: 1.3 }}>{label}</div>
+    </li>
   );
   return (
-    <section aria-labelledby="so-snapshot-heading" style={{ background: SO.greenWash, border: "1px solid " + SO.greenLine, borderRadius: 20, padding: "18px 24px" }}>
-      <div style={{ display: stack ? "block" : "flex", alignItems: "center" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: narrow ? 12 : 16, paddingRight: stack ? 0 : narrow ? 16 : 24, paddingBottom: stack ? 14 : 0, marginBottom: stack ? 12 : 0, borderBottom: stack ? "1px solid " + SO.greenLine : "none", minWidth: 0, flex: "0 0 auto" }}>
-          <span aria-hidden="true" style={{ width: 54, height: 54, borderRadius: 13, background: SO.greenTint, display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
-            <BarChart3 size={26} strokeWidth={2.2} style={{ color: SO.price }}/>
-          </span>
-          <div>
-            <h2 id="so-snapshot-heading" style={{ fontFamily: SO_FONT, fontSize: 21, fontWeight: 800, letterSpacing: "-0.015em", color: SO.ink }}>Your Selling Snapshot</h2>
-            <p style={{ fontFamily: SO_FONT, fontSize: 15, color: SO.text, marginTop: 2 }}>{period}</p>
-          </div>
+    <section aria-labelledby="so-snapshot-heading" style={{ ...cardStyle, boxShadow: "0 1px 2px rgba(28,25,23,0.04), 0 10px 24px -12px rgba(28,25,23,0.16)", padding: phone ? "18px 16px" : "22px 24px" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: phone ? 12 : 16, paddingBottom: phone ? 14 : 16, borderBottom: "1px solid " + SO.line }}>
+        <span aria-hidden="true" style={{ width: phone ? 46 : 54, height: phone ? 46 : 54, borderRadius: 13, background: SO.greenTint, display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+          <BarChart3 size={phone ? 24 : 26} strokeWidth={2.2} style={{ color: SO.price }}/>
+        </span>
+        <div style={{ minWidth: 0 }}>
+          <h2 id="so-snapshot-heading" style={{ fontFamily: SO_FONT, fontSize: phone ? 21 : 23, fontWeight: 800, letterSpacing: "-0.015em", color: SO.ink, lineHeight: 1.2 }}>Your Selling Snapshot</h2>
+          <p style={{ fontFamily: SO_FONT, fontSize: 15, color: SO.text, marginTop: 2 }}>{period}</p>
         </div>
-        {items === 0 && neighbours === 0 ? (
-          <p style={{ flex: 1, padding: stack ? 0 : "0 24px", borderLeft: stack ? "none" : "1px solid " + SO.greenLine, fontFamily: SO_FONT, fontSize: 15, color: SO.text }}>
-            {after ? "No sales in this Drop, but your items are back on the Shelf where neighbours can still find them. Next week is a fresh start." : period.startsWith("In the last") ? "No sales in the last 30 days yet. Your first sale will show up here." : "No claims in this Drop yet. They'll show up here as they come in."}
-          </p>
-        ) : (
-          <div style={{ display: "flex", flexDirection: phone ? "column" : "row", flex: 1, minWidth: 0 }}>
-            {stat(<Tag aria-hidden="true" size={28} strokeWidth={1.8} style={{ color: SO.orange, flexShrink: 0 }}/>, first.value, first.label, true)}
-            {stat(
-              <Leaf aria-hidden="true" size={28} strokeWidth={1.8} style={{ color: SO.price, flexShrink: 0 }}/>,
-              <>~{impact.value} {impact.unit}{impact.unit === "lb" && <> <span style={{ fontSize: 14, fontWeight: 700, color: SO.muted }}>est.</span></>}</>,
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 4, position: "relative" }}>
+      </div>
+      {items === 0 && neighbours === 0 ? (
+        <p style={{ marginTop: 14, fontFamily: SO_FONT, fontSize: 15, color: SO.text }}>
+          {after ? "No sales in this Drop, but your items are back on the Shelf where neighbours can still find them. Next week is a fresh start." : period.startsWith("In the last") ? "No sales in the last 30 days yet. Your first sale will show up here." : "No claims in this Drop yet. They'll show up here as they come in."}
+        </p>
+      ) : (
+        <>
+          <ul style={{ listStyle: "none", display: "flex", gap: phone ? 8 : 14, marginTop: phone ? 14 : 18 }}>
+            {tile("peach", <Tag aria-hidden="true" size={phone ? 24 : 28} strokeWidth={1.9} style={{ color: SO.orange }}/>, first.value, firstLabel)}
+            {tile(
+              "green",
+              <Leaf aria-hidden="true" size={phone ? 24 : 28} strokeWidth={1.9} style={{ color: SO.price }}/>,
+              <>~{impact.value} {impact.unit}{impact.unit === "lb" && <span style={{ fontSize: "0.6em", fontWeight: 700, color: SO.muted }}> est.</span>}</>,
+              <span style={{ display: "inline" }}>
                 {impact.label}
-                <button type="button" aria-label="About this estimate" aria-describedby="so-impact-tip" onClick={() => setTip((t) => !t)} onBlur={() => setTip(false)} onMouseEnter={() => setTip(true)} onMouseLeave={() => setTip(false)}
-                  style={{ width: 28, height: 28, border: "none", background: "transparent", color: SO.muted, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", borderRadius: 999 }}>
+                <button type="button" aria-label="About this estimate" aria-expanded={tip} aria-controls="so-impact-tip" onClick={() => setTip((t) => !t)} onMouseEnter={() => setTip(true)} onMouseLeave={() => setTip(false)}
+                  className="dy-so-chevron"
+                  style={{ width: 28, height: 28, marginLeft: 2, verticalAlign: "middle", border: "none", background: "transparent", color: SO.muted, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", borderRadius: 999 }}>
                   <Info size={16} aria-hidden="true"/>
                 </button>
-                <span id="so-impact-tip" role="tooltip" style={{ position: "absolute", left: 0, bottom: "calc(100% + 8px)", width: 260, padding: "10px 12px", borderRadius: 12, background: SO.ink, color: "#fff", fontFamily: SO_FONT, fontSize: 13, lineHeight: 1.45, boxShadow: "0 10px 24px rgba(0,0,0,0.2)", zIndex: 5, ...(tip ? {} : { width: 1, height: 1, padding: 0, overflow: "hidden", clip: "rect(0,0,0,0)" }) }}>
-                  {impact.tip}
-                </span>
               </span>,
             )}
-            {stat(<Users aria-hidden="true" size={28} strokeWidth={1.8} style={{ color: SO.orange, flexShrink: 0 }}/>, neighbours, neighbours === 1 ? "Neighbour helped" : "Neighbours helped")}
-          </div>
-        )}
-      </div>
+            {tile("peach", <Users aria-hidden="true" size={phone ? 24 : 28} strokeWidth={1.9} style={{ color: SO.orange }}/>, neighbours, neighbourLabel)}
+          </ul>
+          <p id="so-impact-tip" role="note" aria-live="polite" style={tip
+            ? { marginTop: 12, padding: "10px 12px", borderRadius: 12, background: SO.greenWash, border: "1px solid " + SO.greenLine, fontFamily: SO_FONT, fontSize: 13, lineHeight: 1.45, color: SO.text }
+            : { position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0,0,0,0)" }}>
+            {tip ? impact.tip : ""}
+          </p>
+        </>
+      )}
       {after && (
         <p style={{ fontFamily: SO_HAND, fontSize: 30, fontWeight: 600, color: SO.price, marginTop: 14, lineHeight: 1.1, transform: "rotate(-1.5deg)", transformOrigin: "left" }}>Small items. Big impact.</p>
       )}
@@ -617,14 +769,14 @@ export function SellerOverview({ firstName, accessToken, refreshKey, actions, bu
   if (info && info.changesAt !== changesAt) setChangesAt(info.changesAt);
 
   const rootRef = useRef<HTMLDivElement>(null);
-  const [size, setSize] = useState<Size>({ narrow: false, stack: false, phone: false });
+  const [size, setSize] = useState<Size>({ wide: false, narrow: false, stack: false, phone: false });
   useEffect(() => {
     const el = rootRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(([e]) => {
       const w = e.contentRect.width;
-      const next = { narrow: w < NARROW_BELOW, stack: w < STACK_BELOW, phone: w < PHONE_BELOW };
-      setSize((cur) => (cur.narrow === next.narrow && cur.stack === next.stack && cur.phone === next.phone ? cur : next));
+      const next = { wide: w >= WIDE_FROM, narrow: w < NARROW_BELOW, stack: w < STACK_BELOW, phone: w < PHONE_BELOW };
+      setSize((cur) => (cur.wide === next.wide && cur.narrow === next.narrow && cur.stack === next.stack && cur.phone === next.phone ? cur : next));
     });
     ro.observe(el);
     return () => ro.disconnect();

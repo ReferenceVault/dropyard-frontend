@@ -270,7 +270,7 @@ export default function HelpCenterPage() {
                   Response times
                 </h3>
               </div>
-              <div className="mt-5 space-y-3">
+              <div className="@container mt-5 space-y-3">
                 <ResponseRow
                   label="General questions and feedback"
                   time="Within 1 business day"
@@ -583,15 +583,19 @@ function ResponseRow({
   accent: "green" | "amber" | "safety";
 }) {
   const c = accentClasses[accent];
+  // The time sits under the label, and beside it only when the card is wide
+  // enough for both (a container query on the card, not the screen: at
+  // tablet widths the card is a narrow column). Side by side, each part keeps
+  // to its own column and wraps there, so the two never run into each other.
   return (
-    <div className="flex items-center gap-3 rounded-xl bg-white p-3.5 border border-slate-100">
-      <span className={`h-2.5 w-2.5 flex-shrink-0 rounded-full ${c.dot}`} />
-      <div className="flex-1 min-w-0">
-        <p className="text-[13px] font-semibold text-dy-forest">{label}</p>
+    <div className="flex items-start gap-3 rounded-xl bg-white p-3.5 border border-slate-100">
+      <span className={`mt-[5px] h-2.5 w-2.5 flex-shrink-0 rounded-full ${c.dot}`} />
+      <div className="flex min-w-0 flex-1 flex-col gap-1 @md:flex-row @md:items-baseline @md:justify-between @md:gap-4">
+        <p className="min-w-0 text-[13px] font-semibold leading-snug text-dy-forest">{label}</p>
+        <span className={`block text-[11px] font-black uppercase leading-snug tracking-wider @md:max-w-[55%] @md:shrink-0 @md:text-right ${c.text}`}>
+          {time}
+        </span>
       </div>
-      <span className={`text-[11px] font-black uppercase tracking-wider ${c.text}`}>
-        {time}
-      </span>
     </div>
   );
 }

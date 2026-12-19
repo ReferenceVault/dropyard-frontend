@@ -7,6 +7,7 @@ import { UserAvatar } from "@/components/UserAvatar";
 import { ItemShareButton } from "@/components/share/ItemShareButton";
 import { shortName, type ResolvedAvatar } from "@/lib/avatar";
 import { categoryLabel } from "@/lib/categories";
+import { ogVersion } from "@/lib/ogImage";
 
 /**
  * BUG-085 — public per-item page.
@@ -84,8 +85,11 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
       : `${CONDITION_LABEL[item.condition] || "Used"}${where}. ${item.description || ""}`.trim().slice(0, 200);
 
   const url = `${SITE_URL}/item/${item.id}`;
-  // S3 photo URLs are already absolute, which is what OG scrapers require.
-  const image = item.photos?.[0];
+  // The share image (./og/route.tsx): 1200×630 JPEG with the photo, title and
+  // price. Not the raw photo: WhatsApp skips images that are big or slow, and
+  // the originals on S3 are often 3 MB+. Absolute on the site's own address;
+  // ?v= changes whenever the picture would, so it can be cached for long.
+  const image = { url: `${SITE_URL}/item/${item.id}/og?v=${ogVersion(item)}`, width: 1200, height: 630, type: "image/jpeg", alt: item.title };
 
   return {
     title,
@@ -97,13 +101,13 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
       description,
       url,
       siteName: "DropYard",
-      ...(image ? { images: [{ url: image, alt: item.title }] } : {}),
+      images: [image],
     },
     twitter: {
-      card: image ? "summary_large_image" : "summary",
+      card: "summary_large_image",
       title,
       description,
-      ...(image ? { images: [image] } : {}),
+      images: [{ url: image.url, alt: image.alt }],
     },
   };
 }
@@ -144,14 +148,8 @@ export default async function PublicItemPage({ params }: { params: Promise<{ id:
 
         {/* Details */}
         <div>
-          {/* The shared rule (lib/dropPlacement.ts on the API): a Shelf item
-              is in the live pool while a Drop is open, so it isn't
-              "On the Shelf" then. Older API: the placement column. */}
-          {(item.dropPlacement ? item.dropPlacement === "shelf" : item.placement === "SHELF") && !isTaken && (
-            <span className="inline-flex items-center rounded-full bg-amber-50 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-amber-700 ring-1 ring-amber-200">
-              On the Shelf
-            </span>
-          )}
+          {/* No "On the Shelf" pill for buyers (client feedback, as the app):
+              the label told them nothing they could act on. */}
 
           {/* Share beside the title (components/share/ItemShareButton, as on
               the cards): works signed out. Not once the item is sold or

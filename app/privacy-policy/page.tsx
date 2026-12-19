@@ -13,19 +13,24 @@ const sections = [
   { num: "4",  title: "Why we collect your information" },
   { num: "5",  title: "Legal basis (PIPEDA)" },
   { num: "6",  title: "What you share with other users" },
-  { num: "7",  title: "Sharing with service providers" },
-  { num: "8",  title: "Cookies & similar tech" },
-  { num: "9",  title: "How long we keep your information" },
-  { num: "10", title: "Your rights" },
-  { num: "11", title: "How we protect your information" },
-  { num: "12", title: "Children's privacy" },
-  { num: "13", title: "Jurisdiction & international users" },
-  { num: "14", title: "Changes to this policy" },
-  { num: "15", title: "Contact us" },
+  { num: "7",  title: "Reporting and blocking" },
+  { num: "8",  title: "Sharing with service providers" },
+  { num: "9",  title: "Cookies & similar tech" },
+  { num: "10", title: "How long we keep your information" },
+  { num: "11", title: "Your rights" },
+  { num: "12", title: "How we protect your information" },
+  { num: "13", title: "Children's privacy" },
+  { num: "14", title: "Jurisdiction & international users" },
+  { num: "15", title: "Changes to this policy" },
+  { num: "16", title: "Contact us" },
 ];
 
 // --- ICONS (simple inline svgs, no extra deps) ---
 const Icon = {
+  // Reporting and blocking (section 7): the Community Guidelines' flag.
+  Flag: (p: React.SVGProps<SVGSVGElement>) => (
+    <svg viewBox="0 0 24 24" fill="none" {...p}><path d="M4 21V4M4 4h14l-3 5 3 5H4" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round"/></svg>
+  ),
   Building: (p: any) => (
     <svg viewBox="0 0 24 24" fill="none" {...p}><path d="M3 21V7l9-4 9 4v14" stroke="currentColor" strokeWidth="2" strokeLinejoin="round"/><path d="M9 21v-6h6v6M9 11h.01M15 11h.01M9 15h.01M15 15h.01" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
   ),
@@ -80,15 +85,16 @@ const sectionMeta: Record<
   "4":  { Icon: Icon.Eye,      accent: "green" },
   "5":  { Icon: Icon.Scale,    accent: "sky" },
   "6":  { Icon: Icon.Users,    accent: "amber" },
-  "7":  { Icon: Icon.Handshake,accent: "violet" },
-  "8":  { Icon: Icon.Cookie,   accent: "amber" },
-  "9":  { Icon: Icon.Clock,    accent: "sky" },
-  "10": { Icon: Icon.Hand,     accent: "green" },
-  "11": { Icon: Icon.Shield,   accent: "violet" },
-  "12": { Icon: Icon.Child,    accent: "rose" },
-  "13": { Icon: Icon.Globe,    accent: "sky" },
-  "14": { Icon: Icon.Refresh,  accent: "amber" },
-  "15": { Icon: Icon.Mail,     accent: "green" },
+  "7":  { Icon: Icon.Flag,     accent: "rose" },
+  "8":  { Icon: Icon.Handshake,accent: "violet" },
+  "9":  { Icon: Icon.Cookie,   accent: "amber" },
+  "10": { Icon: Icon.Clock,    accent: "sky" },
+  "11": { Icon: Icon.Hand,     accent: "green" },
+  "12": { Icon: Icon.Shield,   accent: "violet" },
+  "13": { Icon: Icon.Child,    accent: "rose" },
+  "14": { Icon: Icon.Globe,    accent: "sky" },
+  "15": { Icon: Icon.Refresh,  accent: "amber" },
+  "16": { Icon: Icon.Mail,     accent: "green" },
 };
 
 const accentClasses: Record<string, { bg: string; text: string; ring: string; dot: string }> = {
@@ -440,7 +446,23 @@ export default function PrivacyPolicyPage() {
             </Section>
 
             {/* Section 7 */}
-            <Section num="7" title="Sharing with service providers">
+            <Section num="7" title="Reporting and blocking">
+              <p>
+                You can report a listing or a member to us, and block a member,
+                from inside DropYard. This is what we keep and who sees it:
+              </p>
+              <CheckList
+                items={[
+                  "Blocking: we keep a record of who you blocked and when. The person you block isn't told.",
+                  "A block hides each of you from the other: profiles, listings and conversations. Messages you already exchanged aren't deleted. We keep them, and may review them for safety and when we look into a report.",
+                  "Reports: a report you send is linked to your account, with what you reported and why. The person you report isn't told who sent it.",
+                  "Block records are deleted when either account is deleted.",
+                ]}
+              />
+            </Section>
+
+            {/* Section 8 */}
+            <Section num="8" title="Sharing with service providers">
               <p>
                 We share limited personal information with vendors who help us run
                 the Service. These vendors are contractually required to use your
@@ -488,8 +510,8 @@ export default function PrivacyPolicyPage() {
               </p>
             </Section>
 
-            {/* Section 8 */}
-            <Section num="8" title="Cookies & similar tech">
+            {/* Section 9 */}
+            <Section num="9" title="Cookies & similar tech">
               <p>We use cookies and similar technologies for:</p>
               <div className="mt-5 grid gap-3 sm:grid-cols-2">
                 <UseCard label="Authentication" desc="Keep you signed in (access/refresh tokens stored on your device)" />
@@ -503,8 +525,8 @@ export default function PrivacyPolicyPage() {
               </p>
             </Section>
 
-            {/* Section 9 */}
-            <Section num="9" title="How long we keep your information">
+            {/* Section 10 */}
+            <Section num="10" title="How long we keep your information">
               <p>
                 We keep your personal information only as long as it&apos;s needed for
                 the purposes described in this policy or to comply with our legal
@@ -519,8 +541,8 @@ export default function PrivacyPolicyPage() {
               />
             </Section>
 
-            {/* Section 10 */}
-            <Section num="10" title="Your rights">
+            {/* Section 11 */}
+            <Section num="11" title="Your rights">
               <p>You have the right to:</p>
               <div className="mt-5 grid gap-3 sm:grid-cols-2">
                 <RightCard label="Access" desc="See the personal information we hold about you" />
@@ -545,8 +567,8 @@ export default function PrivacyPolicyPage() {
               </p>
             </Section>
 
-            {/* Section 11 */}
-            <Section num="11" title="How we protect your information">
+            {/* Section 12 */}
+            <Section num="12" title="How we protect your information">
               <p>
                 We use industry-standard safeguards to protect your information,
                 including:
@@ -564,8 +586,8 @@ export default function PrivacyPolicyPage() {
               </Callout>
             </Section>
 
-            {/* Section 12 */}
-            <Section num="12" title="Children's privacy">
+            {/* Section 13 */}
+            <Section num="13" title="Children's privacy">
               <p>
                 DropYard is not directed to children under <strong>13</strong>, and
                 we do not knowingly collect personal information from children under
@@ -582,8 +604,8 @@ export default function PrivacyPolicyPage() {
               </p>
             </Section>
 
-            {/* Section 13 */}
-            <Section num="13" title="Jurisdiction & international users">
+            {/* Section 14 */}
+            <Section num="14" title="Jurisdiction & international users">
               <p>
                 DropYard is operated from <strong>Canada</strong>. If you access the
                 Service from outside Canada, you understand that your information
@@ -593,8 +615,8 @@ export default function PrivacyPolicyPage() {
               </p>
             </Section>
 
-            {/* Section 14 */}
-            <Section num="14" title="Changes to this policy">
+            {/* Section 15 */}
+            <Section num="15" title="Changes to this policy">
               <p>
                 We may update this Privacy Policy from time to time. When we do, we
                 will update the &ldquo;Last updated&rdquo; date at the top of this
@@ -604,8 +626,8 @@ export default function PrivacyPolicyPage() {
               </p>
             </Section>
 
-            {/* Section 15 */}
-            <Section num="15" title="Contact us">
+            {/* Section 16 */}
+            <Section num="16" title="Contact us">
               <p>
                 Questions, concerns, or feedback about this policy or your
                 information? Reach us at:

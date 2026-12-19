@@ -7,7 +7,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { overviewState, buildAttention, CLOSING_WINDOW_MS } from "../components/seller-overview/overviewState.ts";
+import { overviewState, buildAttention, attentionCount, CLOSING_WINDOW_MS } from "../components/seller-overview/overviewState.ts";
 
 const ms = (iso) => Date.parse(iso);
 const current = (extra = {}) => ({
@@ -101,4 +101,14 @@ test("closing row first in the last 3 hours of the Drop only; back on Shelf in A
 test("nothing to do: no rows", () => {
   const empty = data({ claims: [], pickups: [], missingDetails: [], backOnShelf: [], unsoldInCurrentDrop: 0, messagesWaiting: 0, drafts: 0 });
   assert.deepEqual(buildAttention({ state: "after", closing: false }, empty, "x", kind), []);
+});
+
+test("the attention count: the unsold fresh-start group counts once", () => {
+  const shelf = (id) => ({ kind: "back_on_shelf", key: "shelf-" + id, itemId: id, title: id, photo: null });
+  const drafts = { kind: "drafts", key: "drafts", count: 1 };
+  const eight = ["a", "b", "c", "d", "e", "f", "g", "h"].map(shelf);
+  assert.equal(attentionCount([...eight, drafts]), 2, "8 unsold items + 1 draft");
+  assert.equal(attentionCount(eight), 1, "only the group");
+  assert.equal(attentionCount([drafts]), 1, "no group");
+  assert.equal(attentionCount([]), 0);
 });

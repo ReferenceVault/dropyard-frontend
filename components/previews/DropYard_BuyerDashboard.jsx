@@ -49,6 +49,8 @@ import { inboxTime, messageTime, previewText, withDaySeparators } from "@/compon
 import { sellerLocationText } from "@/lib/sellerLocation";
 import { BARRHAVEN_NEIGHBOURHOODS } from "@/lib/barrhaven";
 import { isOwnListing } from "@/lib/ownListing";
+import { isSavedAvailable, savedSummary, savedUnavailableReason } from "@/lib/savedCount";
+import { isDeletedMember, memberFirstName, memberName } from "@/lib/memberName";
 import { placementAt, opensLabel } from "@/lib/dropPlacement";
 import { CategoryPicker } from "@/components/CategorySelect";
 import { CATEGORIES, QUICK_PICK_VALUES, categoryFor, categoryLabel, categoryEmoji, categoryValueFromLabel, matchesCategory } from "@/lib/categories";
@@ -99,6 +101,10 @@ import {
   Bookmark, History as HistoryIcon, Store,
   Hourglass,
 } from "lucide-react";
+import { Ban } from "lucide-react";
+import { BlockDialog } from "@/components/safety/BlockDialog";
+import BlockedMembersSection from "@/components/settings/BlockedMembersSection";
+import { publicName } from "@/lib/blocks";
 
 // Short relative-time string used in inbox previews ("3h ago"). Mirrors the
 // helper in the seller dashboard.
@@ -147,7 +153,7 @@ function adaptBuyerConversation(api, myId) {
     },
     seller: {
       id:     api.otherUser?.id || api.sellerId || null,
-      name:   api.otherUser?.name || "Seller",
+      name:   memberName(api.otherUser?.name, "Seller"),
       hood:   api.otherUser?.neighborhood || "—",
       avatar: api.otherUser?.avatar || null,
       usesAI: false,
@@ -294,7 +300,7 @@ function adaptBuyerClaim(api, now = new Date()) {
     // Falls back to the item's listed price if the field is missing.
     price:         (typeof api.amount === "number" ? api.amount : api.item?.price) ?? 0,
     listedPrice:   api.item?.price ?? null,
-    seller:        api.seller?.name || "Seller",
+    seller:        memberName(api.seller?.name, "Seller"),
     sellerAvatar:  api.seller?.avatar || null,
     status:        uiStatus,
     date:          saved ? (isToday ? "Today" : saved.day) : null,
@@ -339,7 +345,7 @@ function adaptBuyerHistory(api) {
     origPrice: origPrice,
     img:       photos[0] || CATEGORY_EMOJI[api.item.category] || "📦",
     cat:       BUYER_ENUM_TO_CATEGORY[api.item.category] || "Other",
-    seller:    api.seller?.name || "Seller",
+    seller:    memberName(api.seller?.name, "Seller"),
     sellerAvatar: api.seller?.avatar || null,
     hood:      api.seller?.neighborhood || "—",
     date:      api.pickedUpAt || api.updatedAt || api.createdAt,
@@ -366,7 +372,7 @@ function adaptBuyerItem(api) {
     cat:           BUYER_ENUM_TO_CATEGORY[api.category]   || "Other",
     // The stored value the category filter compares (HOME → APPLIANCES_KITCHEN).
     catValue:      categoryFor(api.category).value,
-    seller:        api.seller?.name || "Neighbour",
+    seller:        memberName(api.seller?.name, "Neighbour"),
     sellerId:      api.seller?.id || null,
     // Photo / DropYard avatar / initials, resolved by the API.
     sellerAvatar:  api.seller?.avatar || null,
@@ -398,9 +404,17 @@ function adaptBuyerItem(api) {
     // whole modal only to be told the item was "no longer available".
     // RESERVED is the current name for CLAIMED; both are accepted so a stale
     // response during a rolling restart doesn't flip an item back to claimable.
+    // SOLD, ARCHIVED (taken down) and REMOVED are "closed": nobody can claim
+    // them. They used to fall through to "live", so a sold item on the Saved
+    // page wore a working Claim Now button.
     status:        (api.status === "CLAIMED" || api.status === "RESERVED") ? "claimed"
+                 :  (api.status === "SOLD" || api.status === "ARCHIVED" || api.status === "REMOVED") ? "closed"
                  :  api.status === "DRAFT"                                 ? "preview"
                  :                                                           "live",
+    // Why it's no longer available (Sold / Taken down / Removed / Reserved),
+    // or null: lib/savedCount.ts, the rule behind the Saved badge and the
+    // Saved page's groups, the phone app's too.
+    closedReason:  savedUnavailableReason(api),
     paymentMethod: BUYER_ENUM_TO_PAYMENT[api.paymentMethod] || "either",
     createdAt:     api.createdAt || null,
     // When it was queued into its Drop (null on the Shelf); see listedAgoLabel.
@@ -2113,7 +2127,7 @@ function WelcomeBand() {
 // Mobile filter bar — replaces FilterRail on small screens. Search input is
 // the primary surface (always visible). The full category + sort pickers live
 // in a slide-up bottom sheet behind a filter pill that surfaces the active
-// filter count. State toggle (Everything / On the Shelf) sits below when
+// filter count. State toggle (Everything / Available now) sits below when
 // applicable. Activated by the parent (DiscoverPage) via useViewport().
 const SEARCH_PLACEHOLDER_FULL = "Search items, categories…";
 
@@ -2209,7 +2223,7 @@ function MobileFilterBar({ filter, setFilter, search, setSearch, cat, setCat, ho
         <div style={{ display: "flex", gap: 6, marginTop: 12, padding: 4, background: C.fawn + "60", borderRadius: 999 }}>
           {[
             { id: "all",   label: "Everything" },
-            { id: "shelf", label: "On the Shelf" },
+            { id: "shelf", label: "Available now" },
           ].map(opt => {
             const active = filter === opt.id;
             return (
@@ -3665,7 +3679,7 @@ function SneakPeekListPage({ savedPreview, togglePreview, onPreviewItem, onBack,
                   <h3 style={type.title}>{item.t}</h3>
                   <p style={{ ...type.sellerRow, display: "flex", alignItems: "center", gap: 6 }}>
                     <UserAvatar avatar={item.sellerAvatar} name={item.seller} size={22} decorative initialsBg={avatarBg(item.seller)} fontFamily={CARD.font} fontWeight={700} fontSize={9}/>
-                    <span style={type.seller}>{item.seller.split(" ")[0]}</span>
+                    <span style={type.seller}>{memberFirstName(item.seller, "Seller")}</span>
                     <span style={type.place}>· {item.dist}</span>
                   </p>
                   <div style={{ display: "flex", alignItems: "baseline", gap: 6 }}>
@@ -3798,7 +3812,7 @@ function PreviewStrip({ savedPreview, togglePreview, onPreviewItem, onSeeAllPrev
 
                 <p style={{ ...type.sellerRow, display: "flex", alignItems: "center", gap: 6 }}>
                   <UserAvatar avatar={item.sellerAvatar} name={item.seller} size={22} decorative initialsBg={avatarBg(item.seller)} fontFamily={CARD.font} fontWeight={700} fontSize={9}/>
-                  <span style={type.seller}>{item.seller.split(" ")[0]}</span>
+                  <span style={type.seller}>{memberFirstName(item.seller, "Seller")}</span>
                   <span style={type.place}>· {item.dist}</span>
                 </p>
 
@@ -4666,6 +4680,7 @@ function toDetailItem(item) {
     createdAt: item.createdAt || item.raw?.createdAt || null,
     queuedAt: item.queuedAt || item.raw?.queuedAt || null,
     dropPlacement: item.dropPlacement || item.raw?.dropPlacement || null,
+    closedReason: item.closedReason ?? null,
     dropOpensAt: item.dropOpensAt || item.raw?.dropOpensAt || null,
     dropClosesAt: item.dropClosesAt || item.raw?.dropClosesAt || null,
     daysListed: typeof item.days === "number" ? item.days : null,
@@ -4862,7 +4877,7 @@ function PhotoLightbox({ src, title, index, count, onPrev, onNext, onClose }) {
   );
 }
 
-function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller, onViewSeller, savedIds, onToggleSave, accessToken = null, onGoToMessages = null, onClaimCreated = null, currentUserId = null, onSwitchRole = null, myClaim = null, onOpenClaimThread = null }) {
+function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller, onViewSeller, savedIds, onToggleSave, accessToken = null, onGoToMessages = null, onClaimCreated = null, currentUserId = null, onSwitchRole = null, myClaim = null, onOpenClaimThread = null, onBlocked = null }) {
   // Own listings are in the buyer feed by design, so a seller opening their
   // own item detail is now the ordinary path, not just the deep-link /
   // watchlist edge case it was when the feed filtered them out. Either way:
@@ -4961,6 +4976,27 @@ function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller,
   }, [hasMultiplePhotos, goPrev, goNext, showClaim, showAsk]);
 
   const seller = item.seller;
+  // ⋮ Report this listing, Block the seller (lib/blocks.ts): signed in and
+  // not your own listing. Blocked: the listing is hidden now, so back.
+  const canReport = !!accessToken && !isMyOwnItem && !!seller?.id;
+  const sellerPublic = publicName(seller?.name);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [blockTarget, setBlockTarget] = useState(null);
+  async function submitListingReport({ reason, details }) {
+    await apiRequest("/api/submissions", {
+      method: "POST", token: accessToken,
+      body: JSON.stringify({
+        type: "LISTING_REPORT",
+        source: "item-buyer",
+        payload: {
+          message: details ? reason + ": " + details : reason,
+          reason, details: details || undefined,
+          itemId: item.id, itemTitle: item.title,
+          reportedUserId: seller?.id, reportedUserName: seller?.name,
+        },
+      }),
+    });
+  }
   // The seller row's place line: the neighbourhood once, plus the distance
   // only when it adds something ("Barrhaven", "Stonebridge · ~3.0 km away").
   // It used to join neighbourhood + distanceLabel, and the label's fallback
@@ -4984,7 +5020,7 @@ function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller,
   // used to read the pool alone (`layer === "drop"`), and a queued item is
   // already in the Drop pool days before its Drop opens, so a Sneak Peek item
   // wore "LIVE DROP" while the panel beside it said "Claims open Saturday".
-  // Now: queued → Sneak Peek, live → Live Drop, Shelf → On the Shelf, and it
+  // Now: queued → Sneak Peek, live → Live Drop, Shelf → no tag (client feedback), and it
   // switches at the second the Drop opens or closes, without a reload.
   const placement = useItemPlacement(item);
   const nowMs = useDropClockNow();
@@ -4996,7 +5032,12 @@ function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller,
   // backend refuses a claim in both cases, so the CTA is parked and the offer
   // hint under it would be describing a flow the buyer can't open. Computed
   // here rather than inside the CTA's IIFE so the hint can share it.
-  const notClaimable = item.status === "claimed" || isQueued;
+  const notClaimable = item.status === "claimed" || item.status === "closed" || isQueued;
+  // Sold, taken down or removed: a notice instead of the claim button (and no
+  // Ask). Reserved keeps its "Already claimed" button.
+  const closedNotice = item.closedReason === "Sold" ? "This item has sold. Nobody can claim it now."
+    : item.closedReason === "Taken down" || item.closedReason === "Removed" || item.status === "closed" ? "This listing is closed. Nobody can claim it now."
+    : null;
   // My own open claim on this item, if any — see myClaimState.
   const myClaimKind = isMyOwnItem ? null : myClaimState(myClaim);
   const myClaimUi = myClaimKind ? myClaimLabels(myClaimKind, myClaim, item.seller?.name, item.price) : null;
@@ -5014,9 +5055,40 @@ function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller,
 
   return (
     <div style={{ paddingBottom: 40 }}>
+      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12 }}>
       <button onClick={onBack} style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 14px", borderRadius: 999, border: "1px solid " + C.fawn, background: C.paper, cursor: "pointer", fontFamily: D.font, fontSize: 13, fontWeight: 700, color: C.mink, marginBottom: 24 }}>
         <ArrowLeft size={14}/> Back
       </button>
+        {canReport && (
+          <ThreadMenu
+            label="More options for this listing"
+            items={[
+              { id: "report", label: "Report listing", icon: <Flag size={16}/>, onSelect: () => setReportOpen(true), danger: true },
+              { id: "block", label: "Block " + sellerPublic, icon: <Ban size={16}/>, onSelect: () => setBlockTarget({ userId: seller.id, name: sellerPublic }), danger: true },
+            ]}
+          />
+        )}
+      </div>
+      {reportOpen && (
+        <ReportDialog
+          kind="listing"
+          subject={item.title}
+          onSubmit={submitListingReport}
+          onClose={() => setReportOpen(false)}
+          blockName={sellerPublic}
+          onReportedAndBlock={() => { setReportOpen(false); setBlockTarget({ userId: seller.id, name: sellerPublic, preconfirmed: true }); }}
+        />
+      )}
+      {blockTarget && (
+        <BlockDialog
+          userId={blockTarget.userId}
+          name={blockTarget.name}
+          token={accessToken}
+          preconfirmed={!!blockTarget.preconfirmed}
+          onBlocked={() => { setBlockTarget(null); (onBlocked || onBack)(); }}
+          onClose={() => setBlockTarget(null)}
+        />
+      )}
 
       {/* Two columns: the image + everything that describes the item on the
           left, the purchase panel in a narrower rail on the right. The page
@@ -5141,11 +5213,6 @@ function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller,
                 <span style={{ display: "flex", alignItems: "center", gap: 6, fontFamily: D.font, fontSize: 11, fontWeight: 600, letterSpacing: "0.08em", padding: "6px 12px", borderRadius: 999, background: C.ink, color: "#fff" }}>
                   <span style={{ width: 7, height: 7, borderRadius: "50%", background: C.green, boxShadow: "0 0 0 3px " + C.green + "40", animation: "pulseGreen 2s infinite" }}/>
                   LIVE DROP
-                </span>
-              )}
-              {showShelfTag && (
-                <span style={{ display: "flex", alignItems: "center", gap: 6, fontFamily: D.font, fontSize: 11, fontWeight: 600, letterSpacing: "0.08em", padding: "6px 12px", borderRadius: 999, background: C.amber, color: "#fff" }}>
-                  <Package size={11}/> ON THE SHELF
                 </span>
               )}
               {item.priceDrop && (
@@ -5324,7 +5391,7 @@ function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller,
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: 14, marginBottom: 14 }}>
                 {questions.map((qa) => {
-                  const askerName = qa.askerName || "Buyer";
+                  const askerName = memberName(qa.askerName, "Buyer");
                   const answered  = !!qa.answer;
                   // The seller who answered (feedback point 7): their own photo,
                   // chosen avatar or initials, "First L.", and a Seller badge
@@ -5394,7 +5461,8 @@ function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller,
                 >Messages</a>.</span>
               </p>
             )}
-            {!isMyOwnItem && !claimThread && (
+            {/* Not on a closed listing: nobody can claim it, so there's nothing to ask. */}
+            {!isMyOwnItem && !claimThread && !closedNotice && (
               <div style={{ marginTop: 6, padding: isMobile ? "16px 16px 18px" : "18px 20px", borderRadius: 14, background: QA_PROMPT_BG, border: "1px solid " + C.green + "33", display: "flex", flexDirection: isMobile ? "column" : "row", alignItems: isMobile ? "stretch" : "center", gap: isMobile ? 14 : 20 }}>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <p style={{ fontFamily: D.font, fontSize: 15, fontWeight: 700, color: C.ink, letterSpacing: "-0.01em" }}>Have a question about this item?</p>
@@ -5415,11 +5483,6 @@ function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller,
             the actions, rather than four free-floating blocks. It's the only
             element on the page carrying a shadow, and a light one. */}
         <div style={{ position: "sticky", top: 120, background: C.paper, border: D.border, borderRadius: 16, boxShadow: D.shadow, padding: isMobile ? 20 : 24 }}>
-          {showShelfTag && (
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontFamily: D.font, fontSize: 11, fontWeight: 600, letterSpacing: "0.08em", textTransform: "uppercase", color: C.amberDeep, padding: "5px 11px", background: C.amberMist, borderRadius: 999, marginBottom: 14 }}>
-              <Package size={12}/> On the Shelf
-            </span>
-          )}
 
           {/* Geist carries a lot of weight at 800; 900 turns the title into a
               slab. Tighter tracking does the "confident" work instead. */}
@@ -5433,7 +5496,7 @@ function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller,
 
           {/* Seller row — inside the panel now, so it's a divider-separated
               row rather than a card nested in a card. */}
-          <button onClick={() => onViewSeller && onViewSeller(seller.name)} style={{ width: "100%", textAlign: "left", display: "flex", alignItems: "center", gap: 12, padding: "16px 0", borderRadius: 0, border: "none", borderTop: D.border, borderBottom: D.border, background: "transparent", cursor: "pointer", marginBottom: 20 }}
+          <button onClick={() => onViewSeller && seller?.id && !isDeletedMember(seller.name) && onViewSeller({ id: seller.id, name: seller.name })} disabled={!seller?.id || isDeletedMember(seller.name)} style={{ width: "100%", textAlign: "left", display: "flex", alignItems: "center", gap: 12, padding: "16px 0", borderRadius: 0, border: "none", borderTop: D.border, borderBottom: D.border, background: "transparent", cursor: "pointer", marginBottom: 20 }}
             onMouseEnter={e => { e.currentTarget.style.background = C.sand; }}
             onMouseLeave={e => { e.currentTarget.style.background = "transparent"; }}>
             <UserAvatar avatar={seller.avatar} name={seller.name} size={44} decorative initialsBg={avatarBg(seller.name)} fontFamily={D.font} fontWeight={600} fontSize={15}/>
@@ -5506,6 +5569,10 @@ function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller,
                       <MessageCircle size={15} aria-hidden="true"/> {myClaimUi.link}
                     </a>
                   </>
+                ) : closedNotice ? (
+                  <div role="status" className="dy-closed-notice" style={{ padding: "14px 16px", borderRadius: 12, background: C.sand, border: "1px solid " + C.fawn, color: C.mink, fontFamily: D.font, fontSize: 14, fontWeight: 650, lineHeight: 1.45, display: "flex", alignItems: "center", gap: 10 }}>
+                    <Lock size={17} strokeWidth={2.2} aria-hidden="true" style={{ flexShrink: 0 }}/> {closedNotice}
+                  </div>
                 ) : (<>
                 {/* Primary claim CTA — works for all item types including Shelf.
                     Disabled for claimed items, and for Drop-pool items still in
@@ -5548,13 +5615,15 @@ function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller,
                 {/* Secondary row: Save + Ask. Not while a claim is in play:
                     buyer and seller talk in Messages then. */}
                 {!claimThread && (
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                <div style={{ display: "grid", gridTemplateColumns: closedNotice ? "1fr" : "1fr 1fr", gap: 8 }}>
                   <button onClick={toggleSave} style={{ padding: "11px 0", borderRadius: 12, border: "1px solid " + (saved ? C.claret : C.fawn), background: saved ? C.claretMist : C.paper, color: saved ? C.claret : C.mink, fontFamily: D.font, fontSize: 13, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}>
                     <Heart size={14} fill={saved ? C.claret : "none"}/> {saved ? "Saved" : "Save"}
                   </button>
-                  <button onClick={() => setShowAsk(true)} style={{ padding: "11px 0", borderRadius: 12, border: "1px solid " + C.fawn, background: C.paper, color: C.mink, fontFamily: D.font, fontSize: 13, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}>
-                    <MessageCircle size={14}/> Ask
-                  </button>
+                  {!closedNotice && (
+                    <button onClick={() => setShowAsk(true)} style={{ padding: "11px 0", borderRadius: 12, border: "1px solid " + C.fawn, background: C.paper, color: C.mink, fontFamily: D.font, fontSize: 13, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}>
+                      <MessageCircle size={14}/> Ask
+                    </button>
+                  )}
                 </div>
                 )}
               </>
@@ -5594,44 +5663,107 @@ function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller,
 /* ============================================================
    REGULAR SELLER PROFILE (non-Dedicated)
    ============================================================ */
-function RegularSellerProfile({ sellerName, onBack, onSelect, onClaimNow, savedIds, onToggleSave, itemsSource = null, state = "between", currentUserId = null, onSwitchRole = null }) {
+function RegularSellerProfile({ sellerId, sellerName = "", onBack, onSelect, onClaimNow, savedIds, onToggleSave, state = "between", currentUserId = null, onSwitchRole = null, accessToken = null, onBlocked = null }) {
   // BUG-069 — RegularSellerProfile uses `__isMobile` inline (line further
   // down) but the destructure was missing here, causing a ReferenceError
   // the moment a buyer tapped "View profile" on any seller. Sister
   // components in this file follow the same alias pattern (line 3437,
   // 4872, 5553). Added it here to match.
   const { isMobile: __isMobile } = useViewport();
-  const source = Array.isArray(itemsSource) ? itemsSource : allItems;
-  const items = source.filter(i => i.seller === sellerName);
-  // Real seller stats live on the backend but we don't have a user-summary
-  // endpoint yet. Counting visible items is honest data. Avg rating + member
-  // year stay null so the chrome reads "—" instead of a made-up number.
-  const itemsCount = items.length;
-  const completedSales = null;
-  const avgRating = null;
-  const joinedYear = null;
-  const sellerHood = items[0]?.sellerHood || null;
-  const firstName = sellerName.split(" ")[0];
+  // Keyed by the seller's user id, never by display name: two neighbours can
+  // share a name. GET /api/users/:id/public (the app's profile screen uses the
+  // same route) gives the person, their rating and completed exchanges, and
+  // only their own available listings. A 404 (no such member, a suspended one,
+  // or a block either way) shows "not available".
+  // The answer for the id it was asked about: a different id on screen means still loading.
+  const [loaded, setLoaded] = useState(null); // { id, data } or { id, data: null } when not available
+  useEffect(() => {
+    if (!sellerId) return;
+    let cancelled = false;
+    apiRequest("/api/users/" + encodeURIComponent(sellerId) + "/public", { token: accessToken || undefined })
+      .then((data) => { if (!cancelled) setLoaded({ id: sellerId, data }); })
+      .catch(() => { if (!cancelled) setLoaded({ id: sellerId, data: null }); });
+    return () => { cancelled = true; };
+  }, [sellerId, accessToken]);
+  const loadState = !sellerId ? "missing" : loaded?.id !== sellerId ? "loading" : loaded.data ? "ready" : "missing";
+  const profile = loadState === "ready" ? loaded.data : null;
+
+  const person = profile?.user || null;
+  const items = useMemo(() => (Array.isArray(profile?.listings) ? profile.listings.map(adaptBuyerItem).filter(Boolean) : []), [profile]);
+  const displayName = person?.name || sellerName || "Neighbour";
+  const itemsCount = typeof profile?.listingCount === "number" ? profile.listingCount : items.length;
+  const completedSales = person ? person.exchangesCompleted : null;
+  const avgRating = person && typeof person.rating === "number" ? person.rating : null;
+  const joinedYear = person?.memberSince ? new Date(person.memberSince).getFullYear() : null;
+  const sellerHood = person?.neighbourhood || null;
+  const firstName = (person?.firstName || displayName).split(" ")[0];
+  // ⋮ Report and Block (lib/blocks.ts): signed in and not yourself, always
+  // the id this profile was opened with. Blocked: back to the feed.
+  const profileSellerId = sellerId || null;
+  const canReport = !!accessToken && !!profileSellerId && profileSellerId !== currentUserId && loadState === "ready";
+  const profilePublic = publicName(displayName);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [blockTarget, setBlockTarget] = useState(null);
+  async function submitUserReport({ reason, details }) {
+    await apiRequest("/api/submissions", {
+      method: "POST", token: accessToken,
+      body: JSON.stringify({
+        type: "USER_REPORT",
+        source: "profile-buyer",
+        payload: { message: details ? reason + ": " + details : reason, reason, details: details || undefined, reportedUserId: profileSellerId, reportedUserName: displayName },
+      }),
+    });
+  }
 
   return (
     <div style={{ paddingBottom: 40 }}>
+      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12 }}>
       <button onClick={onBack} style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 14px", borderRadius: 999, border: "1.5px solid " + C.fawn, background: C.paper, cursor: "pointer", fontFamily: F.head, fontSize: 13, fontWeight: 700, color: C.mink, marginBottom: 24 }}>
         <ArrowLeft size={14}/> Back
       </button>
+        {canReport && (
+          <ThreadMenu
+            label={"More options for " + profilePublic}
+            items={[
+              { id: "report", label: "Report " + profilePublic, icon: <Flag size={16}/>, onSelect: () => setReportOpen(true), danger: true },
+              { id: "block", label: "Block " + profilePublic, icon: <Ban size={16}/>, onSelect: () => setBlockTarget({ userId: profileSellerId, name: profilePublic }), danger: true },
+            ]}
+          />
+        )}
+      </div>
+      {reportOpen && (
+        <ReportDialog
+          kind="user"
+          subject={profilePublic}
+          onSubmit={submitUserReport}
+          onClose={() => setReportOpen(false)}
+          blockName={profilePublic}
+          onReportedAndBlock={() => { setReportOpen(false); setBlockTarget({ userId: profileSellerId, name: profilePublic, preconfirmed: true }); }}
+        />
+      )}
+      {blockTarget && (
+        <BlockDialog
+          userId={blockTarget.userId}
+          name={blockTarget.name}
+          token={accessToken}
+          preconfirmed={!!blockTarget.preconfirmed}
+          onBlocked={() => { setBlockTarget(null); (onBlocked || onBack)(); }}
+          onClose={() => setBlockTarget(null)}
+        />
+      )}
 
       <div style={{ padding: "32px 34px", borderRadius: 24, background: "linear-gradient(135deg, " + C.greenMist + " 0%, " + C.sand + " 100%)", border: "1.5px solid " + C.fawn, marginBottom: 28 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 20, marginBottom: 24 }}>
-          {/* The profile is opened by name; the avatar comes from their listings. */}
           {/* 84px picture, then a 3px white band and a 1.5px outline of its
               own: 90px across as before; the margin keeps the layout. */}
-          <UserAvatar avatar={items.find(i => i.sellerAvatar)?.sellerAvatar} name={sellerName} size={84} decorative initialsBg={avatarBg(sellerName)} fontFamily={F.head} fontWeight={900} fontSize={32}
+          <UserAvatar avatar={person?.avatar || null} name={displayName} size={84} decorative initialsBg={avatarBg(displayName)} fontFamily={F.head} fontWeight={900} fontSize={32}
             ring={{ gap: 3, gapColor: C.paper, width: 1.5, color: C.fawn }}
             style={{ margin: 3 }}/>
           <div style={{ flex: 1 }}>
-            <h1 style={{ fontFamily: F.head, fontSize: 32, fontWeight: 900, color: C.ink, letterSpacing: "-0.025em", lineHeight: 1.1, marginBottom: 4 }}>{sellerName}</h1>
+            <h1 style={{ fontFamily: F.head, fontSize: 32, fontWeight: 900, color: C.ink, letterSpacing: "-0.025em", lineHeight: 1.1, marginBottom: 4 }}>{displayName}</h1>
             <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
               {avgRating != null && (
-                <span style={{ fontFamily: F.head, fontSize: 13, fontWeight: 800, color: C.amberDeep, display: "flex", alignItems: "center", gap: 4 }}><Star size={13} fill={C.amber} strokeWidth={0}/> {avgRating.toFixed(1)}</span>
+                <span style={{ fontFamily: F.head, fontSize: 13, fontWeight: 800, color: C.amberDeep, display: "flex", alignItems: "center", gap: 4 }}><Star size={13} fill={C.amber} strokeWidth={0}/> {avgRating.toFixed(1)}{person?.ratingCount ? " (" + person.ratingCount + ")" : ""}</span>
               )}
               <span style={{ fontFamily: F.head, fontSize: 13, fontWeight: 700, color: C.mink, display: "flex", alignItems: "center", gap: 4 }}><MapPin size={12}/> {sellerHood || "Nearby"}</span>
               {joinedYear != null && (
@@ -5657,9 +5789,13 @@ function RegularSellerProfile({ sellerName, onBack, onSelect, onClaimNow, savedI
         </div>
       </div>
 
-      <SectionHeader eyebrow="Current listings" title={"From " + firstName} subtitle={items.length + " item" + (items.length !== 1 ? "s" : "") + " available"}/>
+      <SectionHeader eyebrow="Current listings" title={"From " + firstName} subtitle={loadState === "ready" ? itemsCount + " item" + (itemsCount !== 1 ? "s" : "") + " available" : ""}/>
 
-      {items.length === 0 ? (
+      {loadState === "loading" ? (
+        <SectionSkeleton count={4}/>
+      ) : loadState === "missing" ? (
+        <EmptyState illustration={<EmptySellerIllustration/>} title="This profile isn't available" message="It may have been taken down. There's plenty more nearby." accent={C.amber}/>
+      ) : items.length === 0 ? (
         <EmptyState illustration={<EmptySellerIllustration/>} title={"No active listings from " + firstName} message="Their stand is empty right now. Check back soon — neighbours list new items every week." accent={C.amber}/>
       ) : (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 20 }}>
@@ -5688,35 +5824,144 @@ function SavedPage({ savedIds, savedItems = null, onSelect, onClaimNow, onToggle
   const items = Array.isArray(savedItems)
     ? savedItems
     : (Array.isArray(itemsSource) ? itemsSource : allItems).filter(i => savedIds.has(i.id));
+  // "1 available · 6 saved": the header badge's rule (lib/savedCount.ts), so
+  // the two agree; sold, taken down, removed and reserved items are listed
+  // but not available. Demo items (no server item) count as available.
+  // The phone app's Saved tab: "Your pickups" first (reserved for this buyer:
+  // their claim was accepted; active for them, so not greyed, but not
+  // claimable, so not in the chip's or the badge's count), then the
+  // available items as ordinary cards, then "No longer available" (sold,
+  // taken down, removed, reserved for someone else), greyed.
+  const isAvailable = (i) => !i.raw || isSavedAvailable(i.raw);
+  const isMyPickup = (i) => !isAvailable(i) && i.closedReason === "Reserved" && claimedIds.has(i.id);
+  const pickups = items.filter(isMyPickup);
+  const available = items.filter(isAvailable);
+  const gone = items.filter(i => !isAvailable(i) && !isMyPickup(i));
+  const availableCount = available.length;
   return (
     <>
-      <PageBar onBack={onBack} title="Saved items" chipIcon={Heart} chip={items.length + " saved item" + (items.length !== 1 ? "s" : "")}/>
+      <PageBar onBack={onBack} title="Saved items" chipIcon={Heart} chip={savedSummary(availableCount, items.length)}/>
       {items.length === 0 ? (
         <EmptyState illustration={<EmptySavedIllustration/>} title="Nothing saved yet" message="Tap the heart on items you’re interested in — they’ll gather here so you can claim them when the Drop opens." cta="Browse Discover" onCtaClick={onBrowse} accent={C.amber}/>
       ) : (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 20 }}>
-          {items.map((i, idx) => i.unavailable ? <UnavailableSavedCard key={i.id} item={i} onRemove={() => onToggleSave && onToggleSave(i.id)}/> : <ItemCard key={i.id} item={i} saved={true} onToggleSave={onToggleSave} onOpen={() => onSelect(toDetailItem(i))} onClaimNow={() => onClaimNow && onClaimNow(toDetailItem(i))} index={idx} liveMode={state === "live"} claimedByMe={claimedIds.has(i.id)} purchasedByMe={purchasedIds.has(i.id)} offerPending={offeredIds.has(i.id)} myClaim={claimsByItem.get(i.id) || null} onOpenClaimThread={onOpenClaimThread} answerReady={answeredIds.has(i.id)} isOwn={isOwnListing(i, currentUserId)} onSwitchRole={onSwitchRole}/>)}
+        <div style={{ display: "flex", flexDirection: "column", gap: 32 }}>
+          {pickups.length > 0 && (
+            <section aria-labelledby="dy-saved-pickups" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+              <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+                <h2 id="dy-saved-pickups" style={{ fontFamily: F.head, fontSize: 18, fontWeight: 800, color: C.ink }}>Your pickups</h2>
+                <p style={{ fontFamily: F.body, fontSize: 13, fontWeight: 500, color: C.mink }}>Reserved for you</p>
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 20 }}>
+                {pickups.map((i) => (
+                  <PickupSavedCard key={i.id} item={i} claim={claimsByItem.get(i.id) || null}
+                    onOpenClaimThread={onOpenClaimThread}
+                    onOpenItem={() => onSelect(toDetailItem(i))}/>
+                ))}
+              </div>
+            </section>
+          )}
+          {available.length > 0 && (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 20 }}>
+              {available.map((i, idx) => <ItemCard key={i.id} item={i} saved={true} onToggleSave={onToggleSave} onOpen={() => onSelect(toDetailItem(i))} onClaimNow={() => onClaimNow && onClaimNow(toDetailItem(i))} index={idx} liveMode={state === "live"} claimedByMe={claimedIds.has(i.id)} purchasedByMe={purchasedIds.has(i.id)} offerPending={offeredIds.has(i.id)} myClaim={claimsByItem.get(i.id) || null} onOpenClaimThread={onOpenClaimThread} answerReady={answeredIds.has(i.id)} isOwn={isOwnListing(i, currentUserId)} onSwitchRole={onSwitchRole}/>)}
+            </div>
+          )}
+          {gone.length > 0 && (
+            <section aria-labelledby="dy-saved-gone" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+              <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+                <h2 id="dy-saved-gone" style={{ fontFamily: F.head, fontSize: 18, fontWeight: 800, color: C.ink }}>No longer available</h2>
+                <p style={{ fontFamily: F.body, fontSize: 13, fontWeight: 500, color: C.mink }}>Remove them from Saved any time</p>
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 20 }}>
+                {gone.map((i) => (
+                  <UnavailableSavedCard key={i.id} item={i}
+                    reason={i.closedReason || (i.unavailable ? "Removed" : "Unavailable")}
+                    mine={claimedIds.has(i.id) || purchasedIds.has(i.id)}
+                    onOpen={i.closedReason === "Removed" || i.unavailable ? null : () => onSelect(toDetailItem(i))}
+                    onRemove={() => onToggleSave && onToggleSave(i.id)}/>
+                ))}
+              </div>
+            </section>
+          )}
         </div>
       )}
     </>
   );
 }
 
-// A saved listing the seller removed: greyed, says so, and can be removed
-// from Saved. Nothing to open or claim.
-function UnavailableSavedCard({ item, onRemove }) {
+// A saved item reserved for this buyer (their claim was accepted): the top
+// of the Saved page, under "Your pickups", in colour with a green "Reserved
+// for you" pill. The card opens the claim's conversation in Messages (a real
+// ?conversation= link, handled in-app), or the item page if it has none.
+function PickupSavedCard({ item, claim, onOpenClaimThread, onOpenItem }) {
   const photo = item.photos && item.photos.length > 0 ? item.photos[0] : (typeof item.img === "string" && /^https?:/.test(item.img) ? item.img : null);
+  const conversationId = claim?.raw?.conversationId || null;
+  const href = conversationId ? "/buyer?mode=buyer&tab=messages&conversation=" + encodeURIComponent(conversationId) : undefined;
+  const open = (e) => {
+    if (e && (e.metaKey || e.ctrlKey || e.shiftKey || (typeof e.button === "number" && e.button !== 0))) return;
+    if (e) e.preventDefault();
+    if (conversationId && onOpenClaimThread) onOpenClaimThread(claim);
+    else onOpenItem();
+  };
+  const label = conversationId ? "Open in Messages" : "View item";
   return (
-    <article aria-label={item.t + ": no longer available"} style={{ borderRadius: 22, overflow: "hidden", border: "1px solid " + C.fawn, background: C.paper, display: "flex", flexDirection: "column" }}>
-      <div aria-hidden="true" style={{ position: "relative", aspectRatio: "4 / 3", background: C.sand, display: "flex", alignItems: "center", justifyContent: "center" }}>
+    <article className="dy-pickup-card" aria-label={item.t + ": reserved for you"} style={{ borderRadius: 22, overflow: "hidden", border: "1px solid " + C.green + "55", background: C.paper, display: "flex", flexDirection: "column" }}>
+      <div aria-hidden="true" onClick={open} style={{ position: "relative", aspectRatio: "4 / 3", background: C.sand, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
+        {photo
+          ? <img src={photo} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }}/>
+          : <Package size={40} style={{ color: C.smoke }}/>}
+      </div>
+      <div style={{ padding: "14px 16px 16px", display: "flex", flexDirection: "column", gap: 8, flex: 1 }}>
+        <span className="dy-pickup-pill" style={{ alignSelf: "flex-start", display: "inline-flex", alignItems: "center", gap: 5, fontFamily: F.head, fontSize: 11, fontWeight: 800, padding: "3px 10px", borderRadius: 999, background: C.greenMist, color: C.greenDeep, border: "1px solid " + C.green + "55" }}>
+          <Check size={12} strokeWidth={2.6} aria-hidden="true"/> Reserved for you
+        </span>
+        <p style={{ fontFamily: F.head, fontSize: 15, fontWeight: 700, color: C.ink, lineHeight: 1.3 }}>{item.t}</p>
+        <p style={{ fontFamily: F.body, fontSize: 12.5, fontWeight: 500, color: C.mink, lineHeight: 1.45 }}>Your claim was accepted. Pickup details are in Messages.</p>
+        {(() => {
+          const style = { marginTop: "auto", minHeight: 44, borderRadius: 12, border: "none", background: C.green, color: "#fff", fontFamily: F.head, fontSize: 13, fontWeight: 800, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6, textDecoration: "none" };
+          // A link to the conversation; with none, a button to the item page.
+          return href
+            ? <a href={href} onClick={open} className="dy-pickup-open" style={style}><MessageCircle size={15} aria-hidden="true"/> {label}</a>
+            : <button type="button" onClick={open} className="dy-pickup-open" style={style}>{label}</button>;
+        })()}
+      </div>
+    </article>
+  );
+}
+
+// A saved listing nobody can claim any more (lib/savedCount.ts): sold, taken
+// down by DropYard, removed by the seller, or reserved for another buyer.
+// Greyed, with the reason, no Claim or Offer, and Remove from Saved. Opens
+// the item page (which shows it closed), except a removed one, whose page is
+// gone.
+const UNAVAILABLE_NOTE = {
+  Sold:         "Someone else bought this one.",
+  "Taken down": "DropYard took this listing down.",
+  Removed:      "The seller removed this listing. Any conversation with them is still in Messages.",
+  Reserved:     "Another neighbour is picking this up. It may come back if they don't collect.",
+  Unavailable:  "Nobody can claim this listing now.",
+};
+const UNAVAILABLE_NOTE_MINE = {
+  Sold:     "You bought this one. It's in your History.",
+  Reserved: "Your claim was accepted. Pickup details are in Claims.",
+};
+function UnavailableSavedCard({ item, reason = "Unavailable", mine = false, onOpen = null, onRemove }) {
+  const photo = item.photos && item.photos.length > 0 ? item.photos[0] : (typeof item.img === "string" && /^https?:/.test(item.img) ? item.img : null);
+  const pill = reason === "Reserved" && mine ? "Reserved for you" : reason;
+  const note = (mine && UNAVAILABLE_NOTE_MINE[reason]) || UNAVAILABLE_NOTE[reason] || UNAVAILABLE_NOTE.Unavailable;
+  const open = onOpen ? (e) => { e.preventDefault(); onOpen(); } : undefined;
+  return (
+    <article className="dy-unavailable-card" aria-label={item.t + ": no longer available, " + pill.toLowerCase()} style={{ borderRadius: 22, overflow: "hidden", border: "1px solid " + C.fawn, background: C.paper, display: "flex", flexDirection: "column" }}>
+      <div aria-hidden="true" onClick={open} style={{ position: "relative", aspectRatio: "4 / 3", background: C.sand, display: "flex", alignItems: "center", justifyContent: "center", cursor: onOpen ? "pointer" : "default" }}>
         {photo
           ? <img src={photo} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", filter: "grayscale(1)", opacity: 0.45 }}/>
           : <Package size={40} style={{ color: C.smoke }}/>}
       </div>
       <div style={{ padding: "14px 16px 16px", display: "flex", flexDirection: "column", gap: 8, flex: 1 }}>
-        <span style={{ alignSelf: "flex-start", fontFamily: F.head, fontSize: 11, fontWeight: 800, padding: "3px 10px", borderRadius: 999, background: C.sand, color: C.mink, border: "1px solid " + C.fawn }}>No longer available</span>
-        <p style={{ fontFamily: F.head, fontSize: 15, fontWeight: 700, color: C.mink, lineHeight: 1.3 }}>{item.t}</p>
-        <p style={{ fontFamily: F.body, fontSize: 12.5, fontWeight: 500, color: C.mink, lineHeight: 1.45 }}>The seller removed this listing. Any conversation with them is still in Messages.</p>
+        <span className="dy-unavailable-pill" style={{ alignSelf: "flex-start", fontFamily: F.head, fontSize: 11, fontWeight: 800, padding: "3px 10px", borderRadius: 999, background: C.sand, color: C.mink, border: "1px solid " + C.fawn }}>{pill}</span>
+        {onOpen
+          ? <button type="button" onClick={open} className="dy-unavailable-title" style={{ all: "unset", cursor: "pointer", fontFamily: F.head, fontSize: 15, fontWeight: 700, color: C.mink, lineHeight: 1.3, textDecoration: "underline", textDecorationColor: C.fawn, textUnderlineOffset: 3 }}>{item.t}</button>
+          : <p style={{ fontFamily: F.head, fontSize: 15, fontWeight: 700, color: C.mink, lineHeight: 1.3 }}>{item.t}</p>}
+        <p style={{ fontFamily: F.body, fontSize: 12.5, fontWeight: 500, color: C.mink, lineHeight: 1.45 }}>{note}</p>
         <button type="button" onClick={onRemove} aria-label={"Remove " + item.t + " from Saved"}
           style={{ marginTop: "auto", minHeight: 44, borderRadius: 12, border: "1.5px solid " + C.fawn, background: C.paper, color: C.ink, fontFamily: F.head, fontSize: 13, fontWeight: 800, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6 }}>
           <X size={14} aria-hidden="true"/> Remove from Saved
@@ -6089,7 +6334,7 @@ function ClaimsPage({ claims, setClaims, onBrowse, onBack, onGoToMessages, onOpe
                     the actions. "Pickup today" is the pill now, not a strip. */}
                 {(() => {
                   const sellerShort = shortName(c.seller);
-                  const sellerFirst = sellerShort.split(" ")[0];
+                  const sellerFirst = memberFirstName(sellerShort, "Seller");
                   const fullPrice = typeof c.listedPrice === "number" && c.price >= c.listedPrice;
                   const AMBER = { bg: "#FFE4C4", color: "#8A4B00" };            // 5.6:1
                   const GREEN = { bg: C.greenMist, color: C.greenDeep };          // 6.2:1
@@ -7086,8 +7331,17 @@ function MessagesPage({ user = null, accessToken = null, claims = [], onAcceptCo
     setMobileViewingId(conv.id);
   }
 
-  // ─── Report the listing (⋮ menu) ─────────────────────────────────────────
+  // ─── Report the listing, block the seller (⋮ menu) ──────────────────────
   const [reportOpen, setReportOpen] = useState(false);
+  // { userId, name, preconfirmed } while the block dialog is open (components/safety/BlockDialog).
+  const [blockTarget, setBlockTarget] = useState(null);
+  // Blocked: the conversation is hidden from both inboxes now (lib/blocks.ts),
+  // so back to the list; NotificationsContext reloads it.
+  function leaveAfterBlock() {
+    setBlockTarget(null);
+    setActiveId(null);
+    setMobileViewingId(null);
+  }
   async function submitReport({ reason, details }) {
     const target = active;
     await apiRequest("/api/submissions", {
@@ -7504,6 +7758,7 @@ function MessagesPage({ user = null, accessToken = null, claims = [], onAcceptCo
                       // have to show up for would hide where it's coordinated.
                       : { id: "archive", label: "Archive", icon: <Archive size={16}/>, onSelect: () => archiveThread(active), disabled: !!activeClaimByConv[active.id], hint: activeClaimByConv[active.id] ? "Finish or withdraw the claim first" : undefined },
                     { id: "report", label: "Report listing", icon: <Flag size={16}/>, onSelect: () => setReportOpen(true), danger: true },
+                    ...(active.seller?.id ? [{ id: "block", label: "Block " + publicName(active.seller.name), icon: <Ban size={16}/>, onSelect: () => setBlockTarget({ userId: active.seller.id, name: publicName(active.seller.name) }), danger: true }] : []),
                   ]}
                 />
               )}
@@ -7829,6 +8084,18 @@ function MessagesPage({ user = null, accessToken = null, claims = [], onAcceptCo
           subject={active.item.title}
           onSubmit={submitReport}
           onClose={() => setReportOpen(false)}
+          blockName={active.seller?.id ? publicName(active.seller.name) : undefined}
+          onReportedAndBlock={() => { setReportOpen(false); setBlockTarget({ userId: active.seller.id, name: publicName(active.seller.name), preconfirmed: true }); }}
+        />
+      )}
+      {blockTarget && (
+        <BlockDialog
+          userId={blockTarget.userId}
+          name={blockTarget.name}
+          token={accessToken}
+          preconfirmed={!!blockTarget.preconfirmed}
+          onBlocked={leaveAfterBlock}
+          onClose={() => setBlockTarget(null)}
         />
       )}
     </>
@@ -8719,6 +8986,7 @@ function SettingsPage({ user }) {
           ?section=notifications (alert emails' footer) scrolls here; the
           margin clears the sticky header. */}
       <div id="notifications" style={{ marginTop: 20, scrollMarginTop: 88 }}><NotificationSettings side="buyer" onSuccess={setToast}/></div>
+      <div style={{ marginTop: 20 }}><BlockedMembersSection onSuccess={setToast}/></div>
       <div style={{ marginTop: 20 }}><DeleteAccountSection/></div>
     </div>
   );
@@ -8906,7 +9174,9 @@ export default function DropYardBuyerDashboard({
       })
       .catch(() => { if (!cancelled) setSneakPeekFromApi([]); });
     return () => { cancelled = true; };
-  }, [accessToken, dropFlipTick]);
+    // itemsClaimsVersion: a block or unblock (lib/blocks.ts) changes whose
+    // queued items you see, as it does the feed above.
+  }, [accessToken, dropFlipTick, itemsClaimsVersion]);
   // For authed users, only show real API data — even if it's empty. The
   // hardcoded `sneakPeekItems` array is reserved for /preview/buyer-dashboard
   // (where there's no token) so real users never see fake content.
@@ -8914,7 +9184,9 @@ export default function DropYardBuyerDashboard({
     ? (Array.isArray(sneakPeekFromApi) ? sneakPeekFromApi : [])
     : sneakPeekItems;
   const [viewingItem, setViewingItem] = useState(null);
-  const [viewingSellerName, setViewingSellerName] = useState(null);
+  // { id, name } of the seller profile on screen: keyed by user id (two
+  // neighbours can share a display name).
+  const [viewingSeller, setViewingSeller] = useState(null);
   // The item detail a seller profile was opened FROM, so Back returns there
   // instead of dropping the buyer out to Discover. "View profile" has to
   // clear `viewingItem` (it outranks the profile — see BUG-080), which
@@ -8988,6 +9260,23 @@ export default function DropYardBuyerDashboard({
     // items the buyer had saved get refreshed with current state too.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accessToken, itemsClaimsVersion]);
+  // The header's Saved badge: saved items still available (live, on the
+  // Shelf or queued), by lib/savedCount.ts, the phone app's rule too. Sold,
+  // taken down, removed and reserved items stay on the Saved page but aren't
+  // counted, and drop out when the watchlist refetches (the claims sync
+  // above). An item just saved from somewhere `savedItems` doesn't hold yet
+  // counts: only an available item can be saved. The token-less preview
+  // counts its demo set.
+  const savedCount = useMemo(() => {
+    if (!accessToken) return savedIds.size;
+    const known = new Map(savedItems.map((it) => [it.id, it]));
+    let n = 0;
+    for (const id of savedIds) {
+      const it = known.get(id);
+      if (!it || !it.raw || isSavedAvailable(it.raw)) n++;
+    }
+    return n;
+  }, [accessToken, savedIds, savedItems]);
   // Sneak Peek "save for Saturday" — demo-only state now. For a signed-in
   // buyer the peek heart writes to the real watchlist (see `peekSaved` /
   // `peekToggle` below); this Set exists purely so /preview/buyer-dashboard,
@@ -9368,7 +9657,7 @@ export default function DropYardBuyerDashboard({
   const openClaimThread = (claim) => {
     if (!claim) return;
     const conversationId = claim.raw?.conversationId || null;
-    setViewingItem(null); setViewingSellerName(null); setSellerBackItem(null);
+    setViewingItem(null); setViewingSeller(null); setSellerBackItem(null);
     setOpenThread(conversationId ? { conversationId } : { itemId: claim.itemId, title: claim.t });
     setPage("messages");
   };
@@ -9377,7 +9666,7 @@ export default function DropYardBuyerDashboard({
   // loaded, and opening it in-app.
   const openThreadById = useCallback((conversationId) => {
     if (!conversationId) return;
-    setViewingItem(null); setViewingSellerName(null); setSellerBackItem(null);
+    setViewingItem(null); setViewingSeller(null); setSellerBackItem(null);
     setOpenThread({ conversationId });
     setPage("messages");
   }, []);
@@ -9409,7 +9698,7 @@ export default function DropYardBuyerDashboard({
     setClaims(prev => prev.filter(c => !(c.t === itemTitle && c.status === "offer-pending")));
   };
 
-  const resetNav = () => { setViewingItem(null); setViewingSellerName(null); setSellerBackItem(null); setViewingPreview(null); setShowSneakList(false); };
+  const resetNav = () => { setViewingItem(null); setViewingSeller(null); setSellerBackItem(null); setViewingPreview(null); setShowSneakList(false); };
 
   // A bell entry or toast for this side (NotificationsProvider.navigate):
   // open the thread, listing or tab it names. The other side's are handled by
@@ -9418,7 +9707,7 @@ export default function DropYardBuyerDashboard({
   useEffect(() => {
     if (!registerNavHandler) return;
     return registerNavHandler((target) => {
-      setViewingItem(null); setViewingSellerName(null); setSellerBackItem(null); setViewingPreview(null); setShowSneakList(false);
+      setViewingItem(null); setViewingSeller(null); setSellerBackItem(null); setViewingPreview(null); setShowSneakList(false);
       if (target.conversationId) {
         setOpenThread({ conversationId: target.conversationId });
         setPage("messages");
@@ -9437,7 +9726,7 @@ export default function DropYardBuyerDashboard({
       <div style={{ minHeight: "100vh", background: C.page, color: C.ink, position: "relative" }}>
         <HillsBackdrop/>
         {reminderOpen && <DropReminderModal view={reminderView} accessToken={accessToken} onClose={() => setReminderOpen(false)} onSaved={setReminderView}/>}
-        <TopBar page={page} setPage={setPage} savedCount={savedIds.size} claimsCount={activeClaimsCount} messagesUnread={messagesUnreadCount} otherUnread={inbox?.unread.seller || 0} onSwitchRole={onSwitchRole} onReset={resetNav} user={user} onSignout={onSignoutRequest} dropState={dropState}/>
+        <TopBar page={page} setPage={setPage} savedCount={savedCount} claimsCount={activeClaimsCount} messagesUnread={messagesUnreadCount} otherUnread={inbox?.unread.seller || 0} onSwitchRole={onSwitchRole} onReset={resetNav} user={user} onSignout={onSignoutRequest} dropState={dropState}/>
 
         {/* position + z-index are load-bearing: HillsBackdrop is fixed with
             z-index 0, and a positioned element paints above unpositioned
@@ -9445,22 +9734,22 @@ export default function DropYardBuyerDashboard({
             would sit on top of the page. */}
         <div style={{ position: "relative", zIndex: 1, maxWidth: 1280, margin: "0 auto", padding: isMobile ? "16px 16px calc(76px + env(safe-area-inset-bottom, 0))" : "24px 32px 64px" }}>
           {/* BUG-080 — nav stack: Discover → seller profile → item detail.
-              `viewingItem` now OUTRANKS `viewingSellerName`, so tapping a card
+              `viewingItem` now OUTRANKS `viewingSeller`, so tapping a card
               on a seller's profile opens the item (previously the profile kept
-              rendering and the click looked dead). `viewingSellerName` is left
+              rendering and the click looked dead). `viewingSeller` is left
               set underneath, so Back from the item returns to the profile
               rather than all the way out to Discover.
               The reverse direction — "View profile" from an item — clears
               `viewingItem` explicitly, otherwise the item would outrank the
               profile it's trying to open. */}
-          {viewingSellerName && !viewingItem && (
-            <RegularSellerProfile sellerName={viewingSellerName} onBack={() => { setViewingSellerName(null); if (sellerBackItem) { setViewingItem(sellerBackItem); setSellerBackItem(null); } }} onSelect={setViewingItem} onClaimNow={setClaimItem} savedIds={savedIds} onToggleSave={toggleSave} itemsSource={itemsForUI} state={dropState} currentUserId={user?.id || null} onSwitchRole={onSwitchRole}/>
+          {viewingSeller && !viewingItem && (
+            <RegularSellerProfile key={viewingSeller.id} sellerId={viewingSeller.id} sellerName={viewingSeller.name} onBack={() => { setViewingSeller(null); if (sellerBackItem) { setViewingItem(sellerBackItem); setSellerBackItem(null); } }} onSelect={setViewingItem} onClaimNow={setClaimItem} savedIds={savedIds} onToggleSave={toggleSave} state={dropState} currentUserId={user?.id || null} onSwitchRole={onSwitchRole} accessToken={accessToken} onBlocked={() => { setViewingSeller(null); setSellerBackItem(null); setViewingItem(null); }}/>
           )}
           {viewingItem && (
-            <ItemDetail item={viewingItem} onBack={() => setViewingItem(null)} onClaimComplete={handleClaimComplete} onGoToClaims={() => { setViewingItem(null); setViewingSellerName(null); setSellerBackItem(null); setPage("claims"); }}  onViewSeller={(name) => { setSellerBackItem(viewingItem); setViewingItem(null); setViewingSellerName(name); }} savedIds={savedIds} onToggleSave={toggleSave} accessToken={accessToken} onGoToMessages={(item) => { setViewingItem(null); setViewingSellerName(null); setSellerBackItem(null); if (item?.id) setOpenThread({ itemId: item.id, title: item.title }); setPage("messages"); }} onClaimCreated={handleClaimCreated} currentUserId={user?.id || null} onSwitchRole={onSwitchRole} myClaim={myClaimByItem.get(viewingItem.id) || null} onOpenClaimThread={openClaimThread}/>
+            <ItemDetail item={viewingItem} onBack={() => setViewingItem(null)} onClaimComplete={handleClaimComplete} onGoToClaims={() => { setViewingItem(null); setViewingSeller(null); setSellerBackItem(null); setPage("claims"); }}  onViewSeller={(seller) => { if (!seller?.id) return; setSellerBackItem(viewingItem); setViewingItem(null); setViewingSeller({ id: seller.id, name: seller.name }); }} savedIds={savedIds} onToggleSave={toggleSave} accessToken={accessToken} onGoToMessages={(item) => { setViewingItem(null); setViewingSeller(null); setSellerBackItem(null); if (item?.id) setOpenThread({ itemId: item.id, title: item.title }); setPage("messages"); }} onClaimCreated={handleClaimCreated} currentUserId={user?.id || null} onSwitchRole={onSwitchRole} myClaim={myClaimByItem.get(viewingItem.id) || null} onOpenClaimThread={openClaimThread} onBlocked={() => { setViewingItem(null); setViewingSeller(null); setSellerBackItem(null); }}/>
           )}
 
-          {!viewingItem && !viewingSellerName && (
+          {!viewingItem && !viewingSeller && (
             <>
               {page === "discover" && viewingPreview && (
                 <PreviewItemDetail item={viewingPreview} onBack={() => setViewingPreview(null)} savedPreview={peekSaved} togglePreview={peekToggle} currentUserId={user?.id || null}/>
@@ -9505,7 +9794,7 @@ export default function DropYardBuyerDashboard({
         <MobileBottomNav
           page={page}
           setPage={(p) => { resetNav(); setPage(p); }}
-          savedCount={savedIds.size}
+          savedCount={savedCount}
           claimsCount={activeClaimsCount}
           unreadCount={messagesUnreadCount}
           dropState={dropState}

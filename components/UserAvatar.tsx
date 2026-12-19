@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import { avatarAlt, initialsOf, normaliseAvatar, type ResolvedAvatar } from "@/lib/avatar";
+import { isDeletedMember } from "@/lib/memberName";
 
 /**
  * The one circular profile image used everywhere a person appears: dashboard
@@ -96,6 +97,8 @@ export function UserAvatar({
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const showImage = url !== null && failedUrl !== url;
   const label = avatarAlt(showImage ? resolved : { type: "INITIALS" }, name);
+  // A deleted account: a muted circle with an outline (see below).
+  const former = !showImage && isDeletedMember(name);
 
   // The ring goes first, so it sits above any shadow the caller adds.
   const shadow = [ring ? ringShadow(ring) : null, style?.boxShadow].filter(Boolean).join(", ");
@@ -112,10 +115,10 @@ export function UserAvatar({
     // No line-height gap under it inside an inline or block wrapper.
     verticalAlign: "middle",
     flexShrink: 0,
-    backgroundColor: showImage ? "#F3F8F3" : initialsBg,
+    backgroundColor: showImage ? "#F3F8F3" : former ? "#E4ECE3" : initialsBg,
     // Never let the fill show under a border at the antialiased edge.
     backgroundClip: "padding-box",
-    color: initialsColor,
+    color: former ? "#4A6347" : initialsColor,
     lineHeight: 1,
     userSelect: "none",
     ...style,
@@ -161,7 +164,12 @@ export function UserAvatar({
       title={title}
       {...(decorative ? { "aria-hidden": true } : { role: "img", "aria-label": label })}
     >
-      {initialsOf(name)}
+      {former ? (
+        // A deleted account: a plain person outline, no initials.
+        <svg width={Math.round(size * 0.5)} height={Math.round(size * 0.5)} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <circle cx="12" cy="8" r="4"/><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"/>
+        </svg>
+      ) : initialsOf(name)}
     </span>
   );
 }

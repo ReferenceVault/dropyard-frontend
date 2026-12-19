@@ -69,10 +69,11 @@ export function overviewState(now: number, drops: { current: OverviewDrop; close
 // ── Needs Your Attention ─────────────────────────────────────────────────
 
 export interface OverviewAttentionData {
-  claims: Array<{ claimId: string; itemId: string; title: string; photo: string | null; proposedAt: string; amount: number; fullPrice: boolean }>;
+  claims: Array<{ claimId: string; itemId: string; title: string; photo: string | null; proposedAt: string; amount: number; fullPrice: boolean; conversationId?: string | null }>;
   pickups: Array<{ claimId: string; itemId: string; title: string; photo: string | null; pickupSlot: string | null; acceptedAt: string; conversationId: string | null }>;
   missingDetails: Array<{ itemId: string; title: string; photo: string | null; missing: string[] }>;
-  backOnShelf: Array<{ itemId: string; title: string; photo: string | null }>;
+  /** price: newer servers only (the fresh-start cards show it when it's there). */
+  backOnShelf: Array<{ itemId: string; title: string; photo: string | null; price?: number }>;
   unsoldInCurrentDrop: number;
   messagesWaiting: number;
   drafts: number;
@@ -80,10 +81,10 @@ export interface OverviewAttentionData {
 
 export type AttentionRow =
   | { kind: "closing"; key: string; count: number; closesAt: string }
-  | { kind: "claim_review"; key: string; claimId: string; itemId: string; title: string; photo: string | null; proposedAt: string; amount: number; fullPrice: boolean }
+  | { kind: "claim_review"; key: string; claimId: string; itemId: string; title: string; photo: string | null; proposedAt: string; amount: number; fullPrice: boolean; conversationId?: string | null }
   | { kind: "confirm_pickup"; key: string; claimId: string; itemId: string; title: string; photo: string | null; pickupSlot: string; conversationId: string | null }
   | { kind: "arrange_pickup"; key: string; claimId: string; itemId: string; title: string; photo: string | null; conversationId: string | null }
-  | { kind: "back_on_shelf"; key: string; itemId: string; title: string; photo: string | null }
+  | { kind: "back_on_shelf"; key: string; itemId: string; title: string; photo: string | null; price?: number }
   | { kind: "missing_details"; key: string; itemId: string; title: string; photo: string | null; missing: string[] }
   | { kind: "messages_waiting"; key: string; count: number }
   | { kind: "drafts"; key: string; count: number };
@@ -127,4 +128,15 @@ export function buildAttention(
   if (a.messagesWaiting > 0) rows.push({ kind: "messages_waiting", key: "messages", count: a.messagesWaiting });
   if (a.drafts > 0) rows.push({ kind: "drafts", key: "drafts", count: a.drafts });
   return rows;
+}
+
+/**
+ * The Needs Your Attention count (its badge, and the app's Selling tab badge too):
+ * things to do, so the unsold "fresh start" group counts once however many
+ * items it holds (8 unsold items + 1 draft = 2). Its own "See all N" still
+ * shows the real number of items.
+ */
+export function attentionCount(rows: AttentionRow[]): number {
+  const others = rows.filter((r) => r.kind !== "back_on_shelf").length;
+  return others + (others === rows.length ? 0 : 1);
 }

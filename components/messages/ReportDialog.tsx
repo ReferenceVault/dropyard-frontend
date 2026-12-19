@@ -6,6 +6,7 @@ import { ModalA11y } from "@/components/ModalA11y";
 import { ModalPortal } from "@/components/ModalPortal";
 import { Z, DIALOG_PANEL, dialogHead, dialogFoot } from "@/lib/layers";
 import { MC, MF } from "./theme";
+import { REPORT_THANKS } from "@/lib/blocks";
 
 const REASONS = {
   listing: [
@@ -31,15 +32,23 @@ export interface ReportDialogProps {
   subject: string;
   onSubmit: (report: { reason: string; details: string }) => Promise<void>;
   onClose: () => void;
+  /** Who "Also block" blocks ("First L."); omit to hide it. */
+  blockName?: string;
+  /** After a report with "Also block" ticked: the caller opens the block step (BlockDialog, preconfirmed). */
+  onReportedAndBlock?: () => void;
 }
 
-/** Short report form from the thread's ⋮ menu. Lands in the admin Inbox. */
-export function ReportDialog({ kind, subject, onSubmit, onClose }: ReportDialogProps) {
+/**
+ * Short report form from a ⋮ menu (a thread, an item page, a profile). Lands
+ * in the admin Inbox. "Also block" reports, then blocks (Report and block).
+ */
+export function ReportDialog({ kind, subject, onSubmit, onClose, blockName, onReportedAndBlock }: ReportDialogProps) {
   const [reason, setReason] = useState("");
   const [details, setDetails] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
+  const [alsoBlock, setAlsoBlock] = useState(false);
   const detailsId = useId();
   const errorId = useId();
   const heading = kind === "listing" ? "Report this listing" : `Report ${subject}`;
@@ -52,6 +61,7 @@ export function ReportDialog({ kind, subject, onSubmit, onClose }: ReportDialogP
     setError(null);
     try {
       await onSubmit({ reason, details: details.trim() });
+      if (alsoBlock && blockName && onReportedAndBlock) { onReportedAndBlock(); return; }
       setDone(true);
     } catch (err) {
       setError(err instanceof Error && err.message ? err.message : "Couldn't send the report. Try again.");
@@ -84,7 +94,7 @@ export function ReportDialog({ kind, subject, onSubmit, onClose }: ReportDialogP
         {done ? (
           <div role="status" style={{ padding: "8px 20px 20px" }}>
             <p style={{ display: "flex", alignItems: "center", gap: 8, fontFamily: MF.body, fontSize: 14, fontWeight: 700, color: MC.greenDeep }}>
-              <CheckCircle size={18} aria-hidden="true" /> Thanks. Our team will review your report.
+              <CheckCircle size={18} aria-hidden="true" /> {REPORT_THANKS}
             </p>
             <p style={{ fontFamily: MF.body, fontSize: 13, fontWeight: 500, color: MC.mink, marginTop: 6 }}>
               {kind === "listing" ? "The seller isn't told who reported the listing." : "They aren't told who reported them."}
@@ -117,13 +127,22 @@ export function ReportDialog({ kind, subject, onSubmit, onClose }: ReportDialogP
               style={{ width: "100%", padding: "10px 12px", borderRadius: 10, border: "1.5px solid " + MC.fawn, fontFamily: MF.body, fontSize: 16, color: MC.ink, resize: "vertical", background: MC.paper }}
             />
             <p style={{ fontFamily: MF.body, fontSize: 11, fontWeight: 500, color: MC.ash, textAlign: "right" }}>{details.length}/{MAX_DETAILS}</p>
+            {blockName && onReportedAndBlock && (
+              <label style={{ display: "flex", alignItems: "flex-start", gap: 10, minHeight: 44, padding: "8px 0 2px", cursor: "pointer", fontFamily: MF.body, fontSize: 14, color: MC.ink }}>
+                <input type="checkbox" checked={alsoBlock} onChange={(e) => setAlsoBlock(e.target.checked)} style={{ width: 18, height: 18, marginTop: 2, accentColor: MC.claret, flexShrink: 0 }} />
+                <span>
+                  <span style={{ fontWeight: 700 }}>Also block {blockName}</span>
+                  <span style={{ display: "block", fontSize: 12, color: MC.mink, marginTop: 2 }}>You won&rsquo;t see each other&rsquo;s listings or messages. They aren&rsquo;t told.</span>
+                </span>
+              </label>
+            )}
             {error && <p id={errorId} role="alert" style={{ fontFamily: MF.body, fontSize: 13, fontWeight: 700, color: MC.claret, marginTop: 6 }}>{error}</p>}
             <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", paddingTop: 14, flexWrap: "wrap", ...dialogFoot(20, MC.paper) }}>
               <button type="button" onClick={onClose} disabled={busy} style={{ minHeight: 44, padding: "10px 18px", borderRadius: 999, border: "1.5px solid " + MC.fawn, background: MC.paper, color: MC.mink, fontFamily: MF.head, fontSize: 14, fontWeight: 800, cursor: "pointer" }}>
                 Cancel
               </button>
               <button type="submit" disabled={busy} style={{ minHeight: 44, padding: "10px 20px", borderRadius: 999, border: "none", background: MC.claret, color: "#fff", fontFamily: MF.head, fontSize: 14, fontWeight: 800, cursor: busy ? "not-allowed" : "pointer", opacity: busy ? 0.7 : 1 }}>
-                {busy ? "Sending…" : "Send report"}
+                {busy ? "Sending…" : alsoBlock && blockName && onReportedAndBlock ? "Report and block" : "Send report"}
               </button>
             </div>
           </form>
