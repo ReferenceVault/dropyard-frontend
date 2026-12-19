@@ -148,14 +148,8 @@ export default async function PublicItemPage({ params }: { params: Promise<{ id:
 
         {/* Details */}
         <div>
-          {/* The shared rule (lib/dropPlacement.ts on the API): a Shelf item
-              is in the live pool while a Drop is open, so it isn't
-              "On the Shelf" then. Older API: the placement column. */}
-          {(item.dropPlacement ? item.dropPlacement === "shelf" : item.placement === "SHELF") && !isTaken && (
-            <span className="inline-flex items-center rounded-full bg-amber-50 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-amber-700 ring-1 ring-amber-200">
-              On the Shelf
-            </span>
-          )}
+          {/* No "On the Shelf" pill for buyers (client feedback, as the app):
+              the label told them nothing they could act on. */}
 
           {/* Share beside the title (components/share/ItemShareButton, as on
               the cards): works signed out. Not once the item is sold or

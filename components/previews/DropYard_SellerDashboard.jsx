@@ -1442,11 +1442,14 @@ function Overview({ onNav, user, sellerItems = null, accessToken = null, goToIte
   const firstName = user?.firstName || (user?.name ? user.name.split(/\s+/)[0] : "there");
 
   // What the share sheet lists: live items on the Shelf or in the Drop.
-  // Who bought each item awaiting pickup ("Sold to Sarah M." on the
-  // Overview's pickup rows): from the same items My items lists.
-  const overviewBuyerNames = Object.fromEntries((Array.isArray(sellerItems) ? sellerItems : [])
-    .filter((i) => i && i.activeClaim && i.activeClaim.status === "ACCEPTED" && i.activeClaim.buyer && i.activeClaim.buyer.name)
-    .map((i) => [i.id, memberName(i.activeClaim.buyer.name)]));
+  // Buyers' "First L." ("Former member" once deleted) for the Overview's
+  // Needs your attention, from the same items My items lists: by item id, the
+  // buyer of each item awaiting pickup ("Sold to Sarah M."); by claim id, each
+  // open claim's buyer ("Offer from Kim"). Item and claim ids never collide.
+  const overviewBuyerNames = Object.fromEntries((Array.isArray(sellerItems) ? sellerItems : []).flatMap((i) => [
+    ...(i && i.activeClaim && i.activeClaim.status === "ACCEPTED" && i.activeClaim.buyer && i.activeClaim.buyer.name ? [[i.id, shortName(i.activeClaim.buyer.name)]] : []),
+    ...(i && Array.isArray(i.openClaims) ? i.openClaims.filter((c) => c && c.id && c.buyer && c.buyer.name).map((c) => [c.id, shortName(c.buyer.name)]) : []),
+  ]));
   const shareItems = (Array.isArray(sellerItems) ? sellerItems : [])
     .filter((i) => i && i.status === "LIVE" && (i.placement === "DROP" || i.placement === "SHELF"))
     .map((i) => ({ id: i.id, t: i.title, price: i.price, layer: i.placement === "DROP" ? "drop" : "shelf", isBundle: !!i.isBundle, bundleContents: Array.isArray(i.bundleContents) ? i.bundleContents : [] }));

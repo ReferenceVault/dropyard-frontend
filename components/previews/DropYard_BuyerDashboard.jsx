@@ -2127,7 +2127,7 @@ function WelcomeBand() {
 // Mobile filter bar — replaces FilterRail on small screens. Search input is
 // the primary surface (always visible). The full category + sort pickers live
 // in a slide-up bottom sheet behind a filter pill that surfaces the active
-// filter count. State toggle (Everything / On the Shelf) sits below when
+// filter count. State toggle (Everything / Available now) sits below when
 // applicable. Activated by the parent (DiscoverPage) via useViewport().
 const SEARCH_PLACEHOLDER_FULL = "Search items, categories…";
 
@@ -2223,7 +2223,7 @@ function MobileFilterBar({ filter, setFilter, search, setSearch, cat, setCat, ho
         <div style={{ display: "flex", gap: 6, marginTop: 12, padding: 4, background: C.fawn + "60", borderRadius: 999 }}>
           {[
             { id: "all",   label: "Everything" },
-            { id: "shelf", label: "On the Shelf" },
+            { id: "shelf", label: "Available now" },
           ].map(opt => {
             const active = filter === opt.id;
             return (
@@ -5020,7 +5020,7 @@ function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller,
   // used to read the pool alone (`layer === "drop"`), and a queued item is
   // already in the Drop pool days before its Drop opens, so a Sneak Peek item
   // wore "LIVE DROP" while the panel beside it said "Claims open Saturday".
-  // Now: queued → Sneak Peek, live → Live Drop, Shelf → On the Shelf, and it
+  // Now: queued → Sneak Peek, live → Live Drop, Shelf → no tag (client feedback), and it
   // switches at the second the Drop opens or closes, without a reload.
   const placement = useItemPlacement(item);
   const nowMs = useDropClockNow();
@@ -5213,11 +5213,6 @@ function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller,
                 <span style={{ display: "flex", alignItems: "center", gap: 6, fontFamily: D.font, fontSize: 11, fontWeight: 600, letterSpacing: "0.08em", padding: "6px 12px", borderRadius: 999, background: C.ink, color: "#fff" }}>
                   <span style={{ width: 7, height: 7, borderRadius: "50%", background: C.green, boxShadow: "0 0 0 3px " + C.green + "40", animation: "pulseGreen 2s infinite" }}/>
                   LIVE DROP
-                </span>
-              )}
-              {showShelfTag && (
-                <span style={{ display: "flex", alignItems: "center", gap: 6, fontFamily: D.font, fontSize: 11, fontWeight: 600, letterSpacing: "0.08em", padding: "6px 12px", borderRadius: 999, background: C.amber, color: "#fff" }}>
-                  <Package size={11}/> ON THE SHELF
                 </span>
               )}
               {item.priceDrop && (
@@ -5488,11 +5483,6 @@ function ItemDetail({ item, onBack, onClaimComplete, onGoToClaims, onGoToSeller,
             the actions, rather than four free-floating blocks. It's the only
             element on the page carrying a shadow, and a light one. */}
         <div style={{ position: "sticky", top: 120, background: C.paper, border: D.border, borderRadius: 16, boxShadow: D.shadow, padding: isMobile ? 20 : 24 }}>
-          {showShelfTag && (
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontFamily: D.font, fontSize: 11, fontWeight: 600, letterSpacing: "0.08em", textTransform: "uppercase", color: C.amberDeep, padding: "5px 11px", background: C.amberMist, borderRadius: 999, marginBottom: 14 }}>
-              <Package size={12}/> On the Shelf
-            </span>
-          )}
 
           {/* Geist carries a lot of weight at 800; 900 turns the title into a
               slab. Tighter tracking does the "confident" work instead. */}

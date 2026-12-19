@@ -914,6 +914,16 @@ button.dy-banner-pill:not(:disabled):active {
 .dy-so-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .dy-so-chevron:hover { background: #FFF4EC !important; }
 .dy-so-card { transition: border-color 150ms, box-shadow 150ms; }
+/* Needs your attention (components/seller-overview/SellerOverview.tsx): the
+   soft-green pill under each row; in a narrow card its short words. */
+.dy-so-att { container-type: inline-size; }
+.dy-so-pill { display: inline-flex; align-items: center; justify-content: center; gap: 8px; max-width: 100%; min-height: 44px; padding: 0 18px; border: none; border-radius: 999px; background: #E3F4E1; color: #166534; font-family: var(--font-instrument-sans), -apple-system, BlinkMacSystemFont, sans-serif; font-size: 15px; font-weight: 700; white-space: nowrap; cursor: pointer; transition: background-color 150ms; }
+.dy-so-pill:hover { background: #D2EBCF; }
+.dy-so-pill:active { transform: scale(0.98); }
+.dy-so-pill:focus-visible, .dy-so-att-row:focus-visible { outline: 3px solid #1C1917; outline-offset: 3px; }
+.dy-so-pill-short { display: none; }
+@container (max-width: 299px) { .dy-so-pill-long { display: none; } .dy-so-pill-short { display: inline; } }
+.dy-so-att-row:hover > span > span:first-child { text-decoration: underline; text-underline-offset: 3px; }
 .dy-so-card:hover { border-color: #F2B48E !important; box-shadow: 0 8px 20px -12px rgba(28,25,23,0.25); }
 /* The Overview is full-bleed: it cancels .dy-seller-main's padding so the
    hero runs edge to edge, then puts the same side padding back on its
