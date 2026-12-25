@@ -1,7 +1,7 @@
 "use client";
 
 // The seller Overview (client redesign): hero, the Drop card, four stat
-// tiles, Needs Your Attention, a listings card and Your Selling Snapshot, in
+// tiles, Needs attention, a listings card and Your Selling Snapshot, in
 // three versions: BEFORE the live Drop, DURING it and AFTER it (overviewState).
 // Everything comes from GET /api/items/overview (useSellerOverview); the
 // dashboard passes in what the buttons do. Inline styles throughout: the
@@ -290,7 +290,7 @@ function StatTiles({ data, after }: { data: SellerOverviewData; after: boolean }
   );
 }
 
-// ── Needs Your Attention ─────────────────────────────────────────────────
+// ── Needs attention ─────────────────────────────────────────────────
 
 // One row, as in the app (OverviewParts.tsx): the photo (or an icon tile),
 // the title (two lines at most), a small icon + one subline ("Sold to Issouf
@@ -406,12 +406,12 @@ type FreshTip = keyof typeof FRESH_TIPS;
 const softShadow = "0 1px 2px rgba(28,25,23,0.04), 0 10px 24px -12px rgba(28,25,23,0.16)";
 
 // Unsold items back on the Shelf after the Drop (the client's design, as the
-// app): a summary card (bell tile, "Needs your attention · 8", the sentence,
+// app): a summary card (bell tile, "Needs attention · 8", the sentence,
 // three tip chips that open a short tip; Lower price's has "Lower prices", My
 // items' Back on the Shelf filter), then the first three items as cards (photo,
 // title, chevron to the item in My items, "Update listing" to the edit page),
 // then "See all 8". With urgent rows in their own card above, the title is
-// "Back on The Shelf" (no second "Needs your attention").
+// "Back on The Shelf" (no second "Needs attention").
 function FreshStart({ items, alone, actions }: { items: ShelfRow[]; alone: boolean; actions: SellerOverviewActions }) {
   const [tip, setTip] = useState<FreshTip | null>(null);
   const { phone } = useContext(SizeCtx);
@@ -425,7 +425,7 @@ function FreshStart({ items, alone, actions }: { items: ShelfRow[]; alone: boole
             <Bell size={22} strokeWidth={2.2} style={{ color: SO.orange }}/>
           </span>
           <h2 id={headingId} style={{ flex: 1, minWidth: 0, fontFamily: SO_FONT, fontSize: phone ? 20 : 22, fontWeight: 800, letterSpacing: "-0.015em", color: SO.ink, lineHeight: 1.2 }}>
-            {alone ? "Needs your attention" : "Back on The Shelf"}
+            {alone ? "Needs attention" : "Back on The Shelf"}
           </h2>
           <span style={{ minWidth: 34, height: 34, padding: "0 9px", borderRadius: 999, background: SO.orange, color: "#fff", display: "inline-flex", alignItems: "center", justifyContent: "center", fontFamily: SO_FONT, fontSize: 16, fontWeight: 800, flexShrink: 0 }}>
             {n}<span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0,0,0,0)" }}> {n === 1 ? "item" : "items"}</span>
@@ -507,7 +507,7 @@ function AttentionList({ rows, now, actions, buyerNames }: { rows: AttentionRow[
             <Bell size={22} strokeWidth={2.2} style={{ color: SO.orange }}/>
           </span>
           <span aria-hidden="true" style={{ width: 1, height: 28, background: SO.line, flexShrink: 0 }}/>
-          <h2 id="so-attention-heading" style={{ flex: 1, minWidth: 0, fontFamily: SO_FONT, fontSize: phone ? 21 : 23, fontWeight: 800, letterSpacing: "-0.015em", color: SO.ink, lineHeight: 1.2 }}>Needs your attention</h2>
+          <h2 id="so-attention-heading" style={{ flex: 1, minWidth: 0, fontFamily: SO_FONT, fontSize: phone ? 21 : 23, fontWeight: 800, letterSpacing: "-0.015em", color: SO.ink, lineHeight: 1.2 }}>Needs attention</h2>
           {count > 0 && (
             <span style={{ minWidth: 34, height: 34, padding: "0 9px", borderRadius: 999, background: SO.orange, color: "#fff", display: "inline-flex", alignItems: "center", justifyContent: "center", fontFamily: SO_FONT, fontSize: 16, fontWeight: 800, flexShrink: 0 }}>
               {count}<span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0,0,0,0)" }}> {count === 1 ? "item" : "items"}</span>
@@ -515,7 +515,7 @@ function AttentionList({ rows, now, actions, buyerNames }: { rows: AttentionRow[
           )}
         </div>
         {count === 0 ? (
-          <div style={{ flex: 1, display: "flex", alignItems: "center", gap: 14, padding: "26px 4px 18px" }}>
+          <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 10, padding: "26px 4px 18px", textAlign: "center" }}>
             <span aria-hidden="true" style={{ width: 48, height: 48, borderRadius: "50%", background: SO.greenTint, display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
               <Check size={24} strokeWidth={2.4} style={{ color: SO.price }}/>
             </span>
@@ -629,7 +629,7 @@ function ListingsCard({ title, items, onSeeAll, onOpen, onListItem }: { title: s
       {items.length === 0 ? (
         <div style={{ marginTop: 16, padding: "28px 20px", borderRadius: 16, border: "1.5px dashed " + SO.peachLine, background: SO.peach, display: "flex", flexDirection: "column", alignItems: "center", gap: 12, textAlign: "center" }}>
           <p style={{ fontFamily: SO_FONT, fontSize: 15, color: SO.text }}>Nothing listed here yet.</p>
-          <OrangeButton onClick={onListItem} small><Plus size={16} aria-hidden="true"/> List an Item</OrangeButton>
+          <OrangeButton onClick={onListItem} small><Plus size={16} aria-hidden="true"/> List an item</OrangeButton>
         </div>
       ) : (
         <ul ref={rowRef} aria-label={title} tabIndex={phone ? 0 : undefined} className={phone ? "dy-so-scroller" : undefined}
@@ -723,7 +723,7 @@ function SellingSnapshot({ period, first, items, impact, neighbours, after }: { 
         </div>
       </div>
       {items === 0 && neighbours === 0 ? (
-        <p style={{ marginTop: 14, fontFamily: SO_FONT, fontSize: 15, color: SO.text }}>
+        <p style={{ marginTop: 14, fontFamily: SO_FONT, fontSize: 15, color: SO.text, textAlign: "center" }}>
           {after ? "No sales in this Drop, but your items are back on the Shelf where neighbours can still find them. Next week is a fresh start." : period.startsWith("In the last") ? "No sales in the last 30 days yet. Your first sale will show up here." : "No claims in this Drop yet. They'll show up here as they come in."}
         </p>
       ) : (
@@ -809,7 +809,7 @@ export function SellerOverview({ firstName, accessToken, refreshKey, actions, bu
     buttons = <OrangeButton onClick={actions.listItem}><Plus size={18} aria-hidden="true"/> List an item for next week</OrangeButton>;
   } else if (isNew) {
     message = state === "during" ? "The Drop is live now. List your first item: it goes straight into the Drop, where neighbours can claim it right away." : "List your first item to join Saturday's Drop.";
-    buttons = <OrangeButton onClick={actions.listItem}><Plus size={18} aria-hidden="true"/> List an Item</OrangeButton>;
+    buttons = <OrangeButton onClick={actions.listItem}><Plus size={18} aria-hidden="true"/> List an item</OrangeButton>;
   } else if (state === "during") {
     message = s.inCurrentDrop > 0 && s.itemsClaimed > 0 ? "Your items are live and neighbours are already claiming them." : s.inCurrentDrop > 0 ? "Your items are live in the Drop. Neighbours can claim them now." : "The Drop is live now. Anything you list goes straight into it.";
     buttons = <><OrangeButton onClick={() => actions.goToItems("live")}><Eye size={18} aria-hidden="true"/> View Live Items</OrangeButton>{shareBtn}</>;

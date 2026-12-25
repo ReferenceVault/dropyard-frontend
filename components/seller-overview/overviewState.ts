@@ -66,7 +66,7 @@ export function overviewState(now: number, drops: { current: OverviewDrop; close
   return { state: "before", preview, closing: false, afterDrop: null, tookPart: false, changesAt: next.length ? Math.min(...next) : null };
 }
 
-// ── Needs Your Attention ─────────────────────────────────────────────────
+// ── Needs attention ─────────────────────────────────────────────────
 
 export interface OverviewAttentionData {
   claims: Array<{ claimId: string; itemId: string; title: string; photo: string | null; proposedAt: string; amount: number; fullPrice: boolean; conversationId?: string | null }>;
@@ -131,7 +131,7 @@ export function buildAttention(
 }
 
 /**
- * The Needs Your Attention count (its badge, and the app's Selling tab badge too):
+ * The Needs attention count (its badge, and the app's Selling tab badge too):
  * things to do, so the unsold "fresh start" group counts once however many
  * items it holds (8 unsold items + 1 draft = 2). Its own "See all N" still
  * shows the real number of items.
