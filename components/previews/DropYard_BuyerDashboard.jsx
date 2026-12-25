@@ -36,7 +36,6 @@ import { OfferBanner } from "@/components/messages/OfferBanner";
 import { MessageRow, DateSeparator } from "@/components/messages/MessageRow";
 import { ThreadMenu } from "@/components/messages/ThreadMenu";
 import { ReportDialog } from "@/components/messages/ReportDialog";
-import { ComposeDialog } from "@/components/messages/ComposeDialog";
 import { ReviewForm } from "@/components/reviews/ReviewForm";
 import { ItemShareButton } from "@/components/share/ItemShareButton";
 import { MessageSellerButton } from "@/components/messages/MessageSellerButton";
@@ -105,6 +104,7 @@ import { Ban } from "lucide-react";
 import { BlockDialog } from "@/components/safety/BlockDialog";
 import BlockedMembersSection from "@/components/settings/BlockedMembersSection";
 import { publicName } from "@/lib/blocks";
+import { cleanPlaceLabel, neighbourhoodLabel } from "@/lib/neighbourhoodLabel";
 
 // Short relative-time string used in inbox previews ("3h ago"). Mirrors the
 // helper in the seller dashboard.
@@ -154,7 +154,7 @@ function adaptBuyerConversation(api, myId) {
     seller: {
       id:     api.otherUser?.id || api.sellerId || null,
       name:   memberName(api.otherUser?.name, "Seller"),
-      hood:   api.otherUser?.neighborhood || "—",
+      hood:   neighbourhoodLabel(api.otherUser?.neighborhood) || "—",
       avatar: api.otherUser?.avatar || null,
       usesAI: false,
     },
@@ -347,7 +347,7 @@ function adaptBuyerHistory(api) {
     cat:       BUYER_ENUM_TO_CATEGORY[api.item.category] || "Other",
     seller:    memberName(api.seller?.name, "Seller"),
     sellerAvatar: api.seller?.avatar || null,
-    hood:      api.seller?.neighborhood || "—",
+    hood:      neighbourhoodLabel(api.seller?.neighborhood) || "—",
     date:      api.pickedUpAt || api.updatedAt || api.createdAt,
     layer:     api.item.placement === "SHELF" ? "shelf" : "drop",
     rated:     api.buyerReviewRating != null,
@@ -376,7 +376,7 @@ function adaptBuyerItem(api) {
     sellerId:      api.seller?.id || null,
     // Photo / DropYard avatar / initials, resolved by the API.
     sellerAvatar:  api.seller?.avatar || null,
-    sellerHood:    api.seller?.neighborhood || null,
+    sellerHood:    neighbourhoodLabel(api.seller?.neighborhood),
     // Average of the ratings buyers left this seller, computed server-side.
     // null until someone has actually rated them — the card then shows no
     // star rather than an invented score.
@@ -386,7 +386,7 @@ function adaptBuyerItem(api) {
     // for signed-in viewers). Falls back to the seller's neighborhood or
     // "Nearby" when the viewer is anonymous or hasn't entered their postal
     // code yet.
-    dist:          api.distanceLabel || api.seller?.neighborhood || "Nearby",
+    dist:          cleanPlaceLabel(api.distanceLabel) || neighbourhoodLabel(api.seller?.neighborhood) || "Nearby",
     distBucket:    api.distanceBucket || null,
     saves:         api._count?.watchlist ?? 0,
     img:           photos[0] || CATEGORY_EMOJI[api.category] || "📦",
@@ -4538,8 +4538,9 @@ function ClaimModal({ item, onClose, onConfirm, accessToken = null, onGoToMessag
    ASK MODAL — message the seller a question
    ============================================================ */
 // The Q&A house rules, shown with the "Ask a question" button on the item
-// page and in the Ask window. The client's wording.
-const QA_GUIDANCE = "Ask item-related questions only. All questions and answers are visible. Personal questions, including requests for the seller\u2019s address or contact details, will not be answered.";
+// page and in the Ask window. The client's wording (updated December 2026,
+// the same as the app's note under its question box).
+const QA_GUIDANCE = "Ask about the item only. Questions and answers are public. Don\u2019t request addresses or contact details.";
 // Text on the pale green prompt card: #F1F7F0 behind C.mink is 4.6:1, C.ink 12:1.
 const QA_PROMPT_BG = "#F1F7F0";
 
@@ -4597,9 +4598,9 @@ function AskModal({ item, onClose, onSend }) {
             <p style={{ fontFamily: F.head, fontSize: 11, fontWeight: 800, color: C.mink, letterSpacing: "0.12em", textTransform: "uppercase", marginBottom: 8 }}>Your question</p>
             <textarea value={msg} onChange={e => setMsg(e.target.value)} aria-label="Your question" aria-describedby="qa-ask-window-guidance" placeholder="E.g., What's the condition? Any scratches? Does it come with accessories?" rows={5} style={{ width: "100%", padding: 14, borderRadius: 14, border: "1.5px solid " + C.fawn, fontFamily: F.body, fontSize: 14, fontWeight: 500, color: C.ink, outline: "none", resize: "vertical", background: C.paper }}/>
 
-            {/* The Q&A rules, word for word as on the item page: questions are
-                public, and personal ones (address, contact details) go
-                unanswered. */}
+            {/* The Q&A rules, word for word as on the item page: about the
+                item only, public, and no asking for addresses or contact
+                details. */}
             <div style={{ display: "flex", alignItems: "flex-start", gap: 8, marginTop: 10, padding: "10px 12px", borderRadius: 10, background: QA_PROMPT_BG, border: "1px solid " + C.green + "33" }}>
               <ShieldCheck size={14} aria-hidden="true" style={{ color: C.greenDeep, flexShrink: 0, marginTop: 1 }}/>
               <p id="qa-ask-window-guidance" style={{ fontFamily: F.body, fontSize: 12, fontWeight: 600, color: C.mink, lineHeight: 1.5 }}>{QA_GUIDANCE}</p>
@@ -6644,7 +6645,7 @@ const DEMO_BUYER_CONVERSATIONS = [
 // Emoji offered in the composer tray. Deliberately a short, pickup-shaped
 // set rather than a full picker: these threads are about agreeing a price and
 // a time, so the useful ones are acknowledgements, money, and logistics.
-function MessagesPage({ user = null, accessToken = null, claims = [], onAcceptCounter = null, onDeclineCounter = null, openThread = null, onConsumeOpenThread = null, onBack = null, onOpenDiscover = null, convList: convListProp = null, onConvListChange = null }) {
+function MessagesPage({ user = null, accessToken = null, claims = [], onAcceptCounter = null, onDeclineCounter = null, openThread = null, onConsumeOpenThread = null, onBack = null, convList: convListProp = null, onConvListChange = null }) {
   const { isMobile } = useViewport();
   const usingBackend = !!accessToken;
   const myId = user?.id || null;
@@ -7268,69 +7269,6 @@ function MessagesPage({ user = null, accessToken = null, claims = [], onAcceptCo
     conversations.length + " conversation" + (conversations.length !== 1 ? "s" : ""),
   ].filter(Boolean).join(" · ");
 
-  // Opening a thread from elsewhere (Claims, History) can land on one the
-  // current tab doesn't list; switch to the tab that has it.
-  function selectThread(id, { archived = false } = {}) {
-    consumeOpenRef.current?.();
-    setActiveId(id);
-    setMobileViewingId(id);
-    if (archived) setInboxTab("archived");
-    else if (!(tabThreads[inboxTab] || []).some(c => c.id === id)) setInboxTab("all");
-  }
-
-  // ─── Compose: message the seller of a saved item ─────────────────────────
-  const [composeOpen, setComposeOpen] = useState(false);
-  const [composeState, setComposeState] = useState({ loading: false, error: null, items: [] });
-  async function openCompose() {
-    setComposeOpen(true);
-    if (!usingBackend) { setComposeState({ loading: false, error: null, items: [] }); return; }
-    setComposeState({ loading: true, error: null, items: [] });
-    try {
-      const data = await apiRequest("/api/watchlist", { token: accessToken });
-      const list = Array.isArray(data?.items) ? data.items : [];
-      // Saved items you can still ask about: not sold, not archived, not a
-      // draft, and not your own listing.
-      const items = list
-        .filter(it => it && !["SOLD", "ARCHIVED", "DRAFT"].includes(it.status) && it.sellerId !== myId)
-        .map(it => {
-          const existing = conversations.find(c => c.itemId === it.id) || archivedList.find(c => c.itemId === it.id);
-          const photo = Array.isArray(it.photos) && it.photos[0] ? it.photos[0] : (CATEGORY_EMOJI[it.category] || "\u{1F4E6}");
-          return {
-            id: it.id, title: it.title || "Item", price: it.price ?? 0,
-            sellerName: shortName(it.seller?.name),
-            thumb: <ItemImage src={photo} emojiSize={28}/>,
-            conversationId: existing?.id || null,
-          };
-        });
-      setComposeState({ loading: false, error: null, items });
-    } catch (err) {
-      setComposeState({ loading: false, error: "Couldn't load your saved items: " + (err?.message || "try again"), items: [] });
-    }
-  }
-  function composeOpenExisting(item) {
-    setComposeOpen(false);
-    selectThread(item.conversationId, { archived: archivedList.some(c => c.id === item.conversationId) });
-  }
-  // The thread is created together with its first message, so the seller
-  // never receives an empty conversation.
-  async function composeSend(item, body) {
-    const res = await apiRequest("/api/conversations", {
-      method: "POST", token: accessToken,
-      body: JSON.stringify({ itemId: item.id, body }),
-    });
-    const conv = adaptConversation(res?.conversation);
-    if (!conv) throw new Error("Couldn't start the conversation");
-    setArchivedList(prev => prev.filter(c => c.id !== conv.id));
-    setConvList(prev => [conv, ...prev.filter(c => c.id !== conv.id)]);
-    setComposeOpen(false);
-    setInboxTab("all");
-    setThreadQuery("");
-    setSearchOpen(false);
-    consumeOpenRef.current?.();
-    setActiveId(conv.id);
-    setMobileViewingId(conv.id);
-  }
-
   // ─── Report the listing, block the seller (⋮ menu) ──────────────────────
   const [reportOpen, setReportOpen] = useState(false);
   // { userId, name, preconfirmed } while the block dialog is open (components/safety/BlockDialog).
@@ -7686,7 +7624,6 @@ function MessagesPage({ user = null, accessToken = null, claims = [], onAcceptCo
             onSearchOpenChange={setSearchOpen}
             query={threadQuery}
             onQueryChange={setThreadQuery}
-            onCompose={usingBackend ? openCompose : null}
             compact={isMobile}
           />
 
@@ -7700,7 +7637,7 @@ function MessagesPage({ user = null, accessToken = null, claims = [], onAcceptCo
                 : inboxTab === "unread" ? { title: "You're all caught up.", hint: "No unread messages." }
                 : inboxTab === "claims" ? { title: "No active claims.", hint: "Offers and accepted claims show up here." }
                 : inboxTab === "archived" ? { title: archivedLoading ? "Checking your archive…" : "Nothing archived.", hint: archivedLoading ? "" : "Archive a finished conversation from its ⋮ menu." }
-                : { title: "No conversations yet.", hint: "Ask a seller a question from any item, or start one with New message." };
+                : { title: "No conversations yet.", hint: "Claim or make an offer on an item and the chat with the seller appears here." };
               return (
                 <div style={{ padding: "36px 20px", textAlign: "center" }}>
                   {searching ? <Search size={24} style={{ color: C.smoke, marginBottom: 8 }} aria-hidden="true"/> : <MessageSquare size={24} style={{ color: C.smoke, marginBottom: 8 }} aria-hidden="true"/>}
@@ -8059,7 +7996,7 @@ function MessagesPage({ user = null, accessToken = null, claims = [], onAcceptCo
           <div style={{ background: C.paper, border: "1px solid " + C.fawn, borderRadius: 18, minWidth: 0 }}>
             <ThreadEmptyState
               empty={conversations.length === 0 && archivedList.length === 0}
-              emptyHint="Ask a seller a question from any item, or start one with New message."
+              emptyHint="Claim or make an offer on an item and the chat with the seller appears here."
               unreadCount={unreadThreads}
               onShowUnread={() => setInboxTab("unread")}
             />
@@ -8067,17 +8004,6 @@ function MessagesPage({ user = null, accessToken = null, claims = [], onAcceptCo
         )}
       </div>
 
-      {composeOpen && (
-        <ComposeDialog
-          loading={composeState.loading}
-          error={composeState.error}
-          items={composeState.items}
-          onOpenExisting={composeOpenExisting}
-          onSend={composeSend}
-          onDiscover={() => { setComposeOpen(false); (onOpenDiscover || onBack)?.(); }}
-          onClose={() => setComposeOpen(false)}
-        />
-      )}
       {reportOpen && active && (
         <ReportDialog
           kind="listing"
@@ -8910,7 +8836,7 @@ function BuyerProfileContent({ user, onSuccess }) {
           </div>
           <div>
             <p style={{ fontFamily: F.head, fontSize: 10, fontWeight: 800, color: C.ash, letterSpacing: "0.14em", textTransform: "uppercase" }}>Neighbourhood</p>
-            <p style={{ fontFamily: F.head, fontSize: 13, fontWeight: 700, color: C.ink, marginTop: 2 }}>{user?.neighborhood || user?.zone || "—"}</p>
+            <p style={{ fontFamily: F.head, fontSize: 13, fontWeight: 700, color: C.ink, marginTop: 2 }}>{neighbourhoodLabel(user?.neighborhood) || user?.zone || "—"}</p>
           </div>
         </div>
 
@@ -9163,7 +9089,7 @@ export default function DropYardBuyerDashboard({
             // Queued items aren't finally priced yet — the peek UI says
             // "around $X" and reads this rather than `p`.
             estPrice: api.originalPrice ?? api.price ?? 0,
-            hood:     api.seller?.neighborhood || "Nearby",
+            hood:     neighbourhoodLabel(api.seller?.neighborhood) || "Nearby",
             // /sneak-peek doesn't select the seller's coords, so there's no
             // distanceLabel to fall back from. Say "Nearby" rather than let
             // the adapter print a neighbourhood name under "Distance".
@@ -9760,7 +9686,7 @@ export default function DropYardBuyerDashboard({
               {page === "discover" && !viewingPreview && !showSneakList && <DiscoverPage savedIds={savedIds} onToggleSave={toggleSave} onSelect={setViewingItem} onClaimNow={setClaimItem} state={dropState} reminded={reminded} onRemindMe={handleRemindMe} savedPreview={peekSaved} togglePreview={peekToggle} onSwitchRole={onSwitchRole} onPreviewItem={setViewingPreview} onSeeAllPreviews={() => setShowSneakList(true)} claimedIds={claimedIds} purchasedIds={purchasedIds} offeredIds={offeredIds} claimsByItem={myClaimByItem} onOpenClaimThread={openClaimThread} itemsSource={itemsForUI} itemsLoading={itemsLoading} sneakPeekSource={sneakPeekForUI} currentUserId={user?.id || null} answeredIds={answeredIds}/>}
               {page === "saved"    && <SavedPage savedIds={savedIds} savedItems={accessToken ? savedItems : null} onSelect={setViewingItem} onClaimNow={setClaimItem} onToggleSave={toggleSave} onBrowse={() => setPage("discover")} onBack={() => setPage("discover")} claimedIds={claimedIds} purchasedIds={purchasedIds} offeredIds={offeredIds} claimsByItem={myClaimByItem} onOpenClaimThread={openClaimThread} itemsSource={itemsForUI} state={dropState} currentUserId={user?.id || null} onSwitchRole={onSwitchRole} answeredIds={answeredIds}/>}
               {page === "claims"   && <ClaimsPage claims={claims} setClaims={setClaims} onBrowse={() => setPage("discover")} onBack={() => setPage("discover")} onGoToMessages={() => setPage("messages")} onOpenThread={(itemTitle) => openMessageThread(itemTitle)} highlightId={highlightId} onClearHighlight={() => setHighlightId(null)} accessToken={accessToken} completedTotal={completedClaimsTotal} onClaimsChanged={requestClaimsRefresh}/>}
-              {page === "messages" && <MessagesPage user={user} accessToken={accessToken} claims={claims} onAcceptCounter={handleAcceptCounterByItemTitle} onDeclineCounter={handleDeclineCounterByItemTitle} openThread={openThread} onConsumeOpenThread={() => setOpenThread(null)} onBack={() => setPage("discover")} onOpenDiscover={() => setPage("discover")} convList={convList} onConvListChange={setConvList}/>}
+              {page === "messages" && <MessagesPage user={user} accessToken={accessToken} claims={claims} onAcceptCounter={handleAcceptCounterByItemTitle} onDeclineCounter={handleDeclineCounterByItemTitle} openThread={openThread} onConsumeOpenThread={() => setOpenThread(null)} onBack={() => setPage("discover")} convList={convList} onConvListChange={setConvList}/>}
               {page === "history"  && <HistoryPage highlightId={highlightId} onClearHighlight={() => setHighlightId(null)} onOpenThread={(itemTitle) => openMessageThread(itemTitle)} accessToken={accessToken} onBack={() => setPage("discover")}/>}
               {page === "settings" && <SettingsPage user={user}/>}
             </>

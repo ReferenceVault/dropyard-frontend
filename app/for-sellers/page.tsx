@@ -15,8 +15,8 @@
 //     Saturday 8:00 AM to Sunday 7:00 PM ET (lib/dropCycle); unsold Drop
 //     items move to the Shelf after the close (rolloverClosedDrops). Shelf
 //     listings don't expire.
-//   - Questions on a listing are public (the seller answers); buyers can also
-//     message a seller privately about an item they saved.
+//   - Questions on a listing are public (the seller answers); a private chat
+//     with a buyer starts only with their claim or offer.
 //   - A claim or offer waits 36 hours for the seller (PROPOSED_TTL_MS): accept,
 //     counter or decline. Accepting one puts the item's other offers on a
 //     waitlist; they come back if the sale falls through.

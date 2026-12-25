@@ -18,11 +18,16 @@
 //   (null, "Nearby")               → "Nearby"
 //   (null, null)                   → null
 
+// "Barrhaven (elsewhere)", the catch-all, reads as "Barrhaven": the same rule
+// as lib/neighbourhoodLabel.ts, kept here so this file stays import-free (its
+// node --test run loads it directly).
+const noElsewhere = (s?: string | null) => (s?.trim() || "").replace(/\s*\(elsewhere\)\s*$/i, "");
+
 const same = (a: string, b: string) => a.localeCompare(b, "en-CA", { sensitivity: "base" }) === 0;
 
 export function sellerLocationText(neighbourhood?: string | null, distanceLabel?: string | null): string | null {
-  const hood = neighbourhood?.trim() || "";
-  let extra = distanceLabel?.trim() || "";
+  const hood = noElsewhere(neighbourhood);
+  let extra = noElsewhere(distanceLabel);
 
   // "In Barrhaven" is the neighbourhood again; "Nearby" says nothing.
   const place = extra.replace(/^in\s+/i, "");

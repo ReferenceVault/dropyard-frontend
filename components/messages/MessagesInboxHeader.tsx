@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, type KeyboardEvent } from "react";
-import { Search, SquarePen, X } from "lucide-react";
+import { Search, X } from "lucide-react";
 import { MC, MF } from "./theme";
 
 export interface InboxTab {
@@ -24,22 +24,20 @@ export interface MessagesInboxHeaderProps {
   onSearchOpenChange: (open: boolean) => void;
   query: string;
   onQueryChange: (q: string) => void;
-  /** Omit to hide the compose button (sellers). */
-  onCompose?: (() => void) | null;
   compact?: boolean;
 }
 
 export const tabDomId = (panelId: string, id: string) => `${panelId}-tab-${id}`;
 
 /**
- * Top of the inbox column: title, search and compose icons, and the filter
+ * Top of the inbox column: title, the search icon, and the filter
  * tabs. Sticky so it stays reachable while the list scrolls under it.
  * The tabs follow the WAI-ARIA tabs pattern: one tab in the Tab order, arrow
  * keys / Home / End move between them and select as they go.
  */
 export function MessagesInboxHeader({
   title = "Inbox", tabs, activeTab, onTabChange, panelId, searchOpen, onSearchOpenChange,
-  query, onQueryChange, onCompose = null, compact = false,
+  query, onQueryChange, compact = false,
 }: MessagesInboxHeaderProps) {
   const searchId = useId();
   const headingId = useId();
@@ -95,11 +93,6 @@ export function MessagesInboxHeader({
         >
           {searchOpen ? <X size={18} aria-hidden="true" /> : <Search size={18} aria-hidden="true" />}
         </button>
-        {onCompose && (
-          <button type="button" onClick={onCompose} aria-label="New message" title="New message" style={iconBtn(false)}>
-            <SquarePen size={18} aria-hidden="true" />
-          </button>
-        )}
       </div>
 
       <div id={searchId} role="search" hidden={!searchOpen} style={{ padding: compact ? "0 14px 8px" : "0 16px 8px" }}>

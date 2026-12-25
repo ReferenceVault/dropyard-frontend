@@ -77,7 +77,7 @@ import {
   Search, CreditCard as CardIcon, LogOut, Loader2, ShoppingBag, Archive,
   Paperclip, Smile, Flag, ExternalLink
 } from "lucide-react";
-import { Clock, Pencil, Trash2, CalendarClock, UserX, Undo2, FileDown, HelpCircle, ShoppingCart, PanelLeft, Ban } from "lucide-react";
+import { Clock, Pencil, Trash2, CalendarClock, UserX, Undo2, FileDown, HelpCircle, ShoppingCart, PanelLeft, Ban, MessageSquareMore } from "lucide-react";
 import { BlockDialog } from "@/components/safety/BlockDialog";
 import BlockedMembersSection from "@/components/settings/BlockedMembersSection";
 import { ItemActionsMenu } from "@/components/inventory/ItemActionsMenu";
@@ -91,6 +91,7 @@ import { ReviewForm } from "@/components/reviews/ReviewForm";
 import { copyText, openShareWindow, shareLinks } from "@/lib/share";
 import { SellerOverview } from "@/components/seller-overview/SellerOverview";
 import Image from "next/image";
+import { neighbourhoodLabel } from "@/lib/neighbourhoodLabel";
 
 /* ============================================================
    DESIGN SYSTEM — brand palette, site font
@@ -812,13 +813,13 @@ function Sidebar({ activeView, onNav, onSwitchRole, collapsed = false, messagesU
         </div>
       )}
 
-      {/* + List an Item: full label when expanded, icon-only in the rail. */}
+      {/* + List an item: full label when expanded, icon-only in the rail. */}
       <div style={{ padding: collapsed ? "16px 14px 6px" : "16px 14px 6px" }}>
         <button
           onClick={() => onNav("add-manual")}
           className="cta-primary dy-so-btn dy-so-btn--filled"
-          title={collapsed ? "List an Item" : undefined}
-          aria-label={collapsed ? "List an Item" : undefined}
+          title={collapsed ? "List an item" : undefined}
+          aria-label={collapsed ? "List an item" : undefined}
           style={{
             width: "100%", minHeight: 48,
             display: "flex", alignItems: "center", justifyContent: "center", gap: 8,
@@ -830,7 +831,7 @@ function Sidebar({ activeView, onNav, onSwitchRole, collapsed = false, messagesU
           }}
         >
           <Plus size={collapsed ? 20 : 19} strokeWidth={2.4} aria-hidden="true"/>
-          {!collapsed && "List an Item"}
+          {!collapsed && "List an item"}
         </button>
       </div>
 
@@ -1443,7 +1444,7 @@ function Overview({ onNav, user, sellerItems = null, accessToken = null, goToIte
 
   // What the share sheet lists: live items on the Shelf or in the Drop.
   // Buyers' "First L." ("Former member" once deleted) for the Overview's
-  // Needs your attention, from the same items My items lists: by item id, the
+  // Needs attention, from the same items My items lists: by item id, the
   // buyer of each item awaiting pickup ("Sold to Sarah M."); by claim id, each
   // open claim's buyer ("Offer from Kim"). Item and claim ids never collide.
   const overviewBuyerNames = Object.fromEntries((Array.isArray(sellerItems) ? sellerItems : []).flatMap((i) => [
@@ -3707,9 +3708,34 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
   // per-status rules, as the buttons it replaces. An action that applies to
   // this kind of item but can't be used right now stays in the list,
   // disabled, with the reason; one that never applies isn't listed.
+  // A buyer's claim or offer waiting (PROPOSED): the listing's price, title,
+  // description and photos are frozen until it's answered (the server
+  // refuses with OFFER_OPEN), and sharing waits too. The phone app's
+  // openOfferLock gives the same reasons. Null when nothing is waiting.
+  function offerLockFor(item) {
+    const open = Array.isArray(item.openClaims) ? item.openClaims : [];
+    if (!open.length || isPickupPending(item)) return null;
+    const shareReason = "Can\u2019t share while an offer is waiting. Respond first.";
+    if (open.length > 1) {
+      const noun = open.every((c) => c.amount >= item.price) ? "claims" : "offers";
+      return { reason: "Respond to the " + open.length + " open " + noun + " first.", shareReason, reviewLabel: "Compare " + open.length + " " + noun,
+        review: () => setHighlightId(item.id) };
+    }
+    const c = open[0];
+    const who = String(c.buyer || "the buyer").split(/\s+/)[0];
+    const noun = c.amount < item.price ? "offer" : "claim";
+    return {
+      reason: c.sellerCountered ? "Your counter to " + who + " is still open. Settle it first." : "Respond to " + who + "\u2019s " + noun + " first.",
+      shareReason,
+      reviewLabel: "Review " + noun,
+      review: () => (c.conversationId && onOpenThread ? onOpenThread(c.conversationId) : setHighlightId(item.id)),
+    };
+  }
   function itemActions(item, lc) {
-    const share = { id: "share", label: "Share listing", icon: Share2, onSelect: () => shareSellerListing(item) };
-    const edit = { id: "edit", label: "Edit listing", icon: Pencil, onSelect: () => onEdit && onEdit(item) };
+    const lock = offerLockFor(item);
+    const reviewRow = lock ? [{ id: "review-offer", label: lock.reviewLabel, icon: MessageSquareMore, onSelect: lock.review }] : [];
+    const share = { id: "share", label: "Share listing", icon: Share2, onSelect: () => shareSellerListing(item), disabledReason: lock ? lock.shareReason : null };
+    const edit = { id: "edit", label: "Edit listing", icon: Pencil, onSelect: () => onEdit && onEdit(item), disabledReason: lock ? lock.reason : null };
     // Save to Drafts: off sale, back in Drafts; buyers' saves, questions and
     // conversations are kept. Delete listing: permanent, so only while no
     // buyer has saved, asked about, messaged about or claimed it (the server
@@ -3735,6 +3761,7 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
         disabledReason: null },
     ];
     if (lc === "queued") return [
+      ...reviewRow,
       share,
       { id: "move", label: "Move to Shelf", icon: ArrowRight, onSelect: () => makeLiveNow(item.id) },
       edit,
@@ -3743,10 +3770,12 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
       deleteListing(),
     ];
     if (lc === "live") return [
+      ...reviewRow,
       share,
+      // Make free / Undo free change the price: frozen while an offer waits.
       ...(isClosing ? [item.isFree
-        ? { id: "unfree", label: "Undo free", icon: Heart, onSelect: () => undoFree(item.id) }
-        : { id: "free", label: "Make free", icon: Heart, onSelect: () => makeFree(item.id) }] : []),
+        ? { id: "unfree", label: "Undo free", icon: Heart, onSelect: () => undoFree(item.id), disabledReason: lock ? lock.reason : null }
+        : { id: "free", label: "Make free", icon: Heart, onSelect: () => makeFree(item.id), disabledReason: lock ? lock.reason : null }] : []),
       edit,
       // Locked only for items in the Drop (its live items, and drafts queued
       // for it). Shelf items also show as live during the Drop, but they
@@ -3757,8 +3786,9 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
         : [saveToDrafts("Can't save to Drafts while it's in the live Drop."), deleteListing("Can't delete while it's in the live Drop.")]),
     ];
     if (lc === "shelf") return [
+      ...reviewRow,
       share,
-      { id: "lower", label: "Lower price", icon: TrendingDown, onSelect: () => beginPriceEdit(item) },
+      { id: "lower", label: "Lower price", icon: TrendingDown, onSelect: () => beginPriceEdit(item), disabledReason: lock ? lock.reason : null },
       edit,
       soldElsewhere,
       saveToDrafts(offerOpen),
@@ -3788,7 +3818,11 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
     if (it && next < it.price) flash("Price lowered · buyers may get a price-drop notification.");
     try {
       await apiPatchItem(id, { price: next });
-    } catch {}
+    } catch {
+      // Refused (an offer waiting, a sale pending): put the old price back;
+      // apiPatchItem already showed the server's reason.
+      if (it) setItems(prev => prev.map(i => i.id === id ? { ...i, price: it.price } : i));
+    }
   }
   // One timer at a time, so an earlier message's timer can't clear a newer one early.
   const flashTimer = useRef(null);
@@ -3956,7 +3990,9 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
     flash("Added to free pile.");
     try {
       await apiPatchItem(id, { price: 0 });
-    } catch {}
+    } catch {
+      setItems(prev => prev.map(i => i.id === id ? { ...i, price: prior, isFree: false, _priceBeforeFree: undefined } : i));
+    }
   }
   async function undoFree(id) {
     const it = items.find(i => i.id === id);
@@ -3968,7 +4004,9 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
     flash("Removed from free pile.");
     try {
       await apiPatchItem(id, { price: restore });
-    } catch {}
+    } catch {
+      setItems(prev => prev.map(i => i.id === id ? { ...i, price: it.price, isFree: it.isFree, _priceBeforeFree: it._priceBeforeFree } : i));
+    }
   }
 
   // Bulk discount — applied to every live, non-free item. Each item gets its
@@ -3976,19 +4014,24 @@ function MyItemsView({ onNav, onEdit, onView, sellerItems, onItemsChange, onRefr
   // pass so the row prices change in one frame.
   async function applyBulkDiscount(pct) {
     const factor = 1 - pct / 100;
-    const affected = items
-      .filter(i => lifecycleOf(i) === "live" && !i.isFree)
-      .map(i => ({ id: i.id, next: Math.max(1, Math.round(i.price * factor)) }));
+    const live = items.filter(i => lifecycleOf(i) === "live" && !i.isFree);
+    // Items with a claim or offer waiting keep their price (the server refuses
+    // the change until it's answered): left out, and said so.
+    const held = live.filter(i => offerLockFor(i)).length;
+    const affected = live
+      .filter(i => !offerLockFor(i))
+      .map(i => ({ id: i.id, next: Math.max(1, Math.round(i.price * factor)), prior: i.price }));
     if (affected.length === 0) {
-      flash("Nothing live to discount.");
+      flash(held ? "Nothing to discount: every live item has an offer waiting. Respond to it first." : "Nothing live to discount.");
       return;
     }
     const byId = new Map(affected.map(a => [a.id, a.next]));
     setItems(prev => prev.map(i => byId.has(i.id) ? { ...i, price: byId.get(i.id) } : i));
-    flash("Unsold items dropped " + pct + "%.");
-    try {
-      await Promise.allSettled(affected.map(a => apiPatchItem(a.id, { price: a.next })));
-    } catch {}
+    flash("Unsold items dropped " + pct + "%." + (held ? " " + held + (held === 1 ? " item with an offer waiting kept its price." : " items with offers waiting kept their price.") : ""));
+    const results = await Promise.allSettled(affected.map(a => apiPatchItem(a.id, { price: a.next })));
+    // Any the server refused anyway go back to their old price.
+    const refused = new Map(affected.filter((a, k) => results[k].status === "rejected").map(a => [a.id, a.prior]));
+    if (refused.size) setItems(prev => prev.map(i => refused.has(i.id) ? { ...i, price: refused.get(i.id) } : i));
   }
 
   // Claimed-items count: derive from backend status when available, otherwise
@@ -5236,7 +5279,7 @@ function adaptSellerConversation(api, myId) {
     buyer: {
       id:     api.otherUser?.id || api.buyerId || null,
       name:   memberName(api.otherUser?.name, "Buyer"),
-      hood:   api.otherUser?.neighborhood || "—",
+      hood:   neighbourhoodLabel(api.otherUser?.neighborhood) || "—",
       avatar: api.otherUser?.avatar || null,
       rating: 0,
       previousPurchases: typeof api.otherUser?.previousPurchases === "number"
@@ -5935,7 +5978,7 @@ function SellerMessagesView({ user = null, accessToken = null, convList: convLis
 
   // Threads with something unread: the same count as the nav badge.
   const unreadCount = conversations.filter(c => (c.unreadCount || 0) > 0).length;
-  // "Need your attention": a buyer waiting on a reply, or an offer that's
+  // "Need attention": a buyer waiting on a reply, or an offer that's
   // the seller's to answer.
   const needsAction = conversations.filter(c => c.needsReply || sellerTurnOnOffer(c)).length;
 
@@ -6266,7 +6309,7 @@ function SellerMessagesView({ user = null, accessToken = null, convList: convLis
           <div style={{ flex: 1, minWidth: 0 }}>
             <h1 style={{ fontFamily: F.head, fontSize: isMobile ? 24 : 30, fontWeight: 900, color: C.ink, letterSpacing: "-0.03em", lineHeight: 1.05, marginBottom: 4 }}>Conversations</h1>
             <p style={{ fontFamily: F.body, fontSize: isMobile ? 12.5 : 14, fontWeight: 500, color: C.mink, lineHeight: 1.45, maxWidth: 560 }}>
-              {needsAction > 0 ? needsAction + " need" + (needsAction === 1 ? "s" : "") + " your attention · " : ""}
+              {needsAction > 0 ? needsAction + " need" + (needsAction === 1 ? "s" : "") + " attention · " : ""}
               {unreadCount > 0 ? unreadCount + " unread · " : ""}
               {conversations.length} conversation{conversations.length !== 1 ? "s" : ""}
             </p>
@@ -6356,7 +6399,7 @@ function SellerMessagesView({ user = null, accessToken = null, convList: convLis
                 : inboxTab === "unread" ? { title: "You're all caught up.", hint: "No unread messages." }
                 : inboxTab === "claims" ? { title: "No active claims.", hint: "Offers and accepted claims show up here." }
                 : inboxTab === "archived" ? { title: archivedLoading ? "Checking your archive…" : "Nothing archived.", hint: archivedLoading ? "" : "Archive a finished conversation from its ⋮ menu." }
-                : { title: "No conversations yet.", hint: "When buyers message you about your items, they show up here." };
+                : { title: "No conversations yet.", hint: "When someone claims or makes an offer on your items, the chat appears here." };
               return (
                 <div style={{ padding: "36px 20px", textAlign: "center" }}>
                   {searching ? <Search size={24} style={{ color: C.smoke, marginBottom: 8 }} aria-hidden="true"/> : <MessageSquare size={24} style={{ color: C.smoke, marginBottom: 8 }} aria-hidden="true"/>}
@@ -6682,7 +6725,7 @@ function SellerMessagesView({ user = null, accessToken = null, convList: convLis
         {!active && !isMobile && (!usingBackend || !loading) && (
           <ThreadEmptyState
             empty={conversations.length === 0 && archivedList.length === 0}
-            emptyHint="When buyers message you about your items, conversations will appear here."
+            emptyHint="When someone claims or makes an offer on your items, the chat appears here."
             unreadCount={unreadCount}
             onShowUnread={() => setInboxTab("unread")}
           />
@@ -6879,7 +6922,7 @@ function SellerHistoryView({ embedded = false, accessToken = null }) {
       cat:    ENUM_TO_CATEGORY_LABEL[api.item?.category] || "Other",
       buyer:  memberName(api.buyer?.name, "Buyer"),
       buyerAvatar: api.buyer?.avatar || null,
-      hood:   api.buyer?.neighborhood || "—",
+      hood:   neighbourhoodLabel(api.buyer?.neighborhood) || "—",
       date:   api.pickedUpAt || api.updatedAt || api.createdAt,
       layer:  placementUi === "shelf" ? "shelf" : "drop",
       // Buyer's review of the seller — shown as a testimonial on the row.
@@ -9589,7 +9632,7 @@ function SellerOnboardingModal({ user, accessToken, onClose, onSuccess }) {
               style={{ ...fieldInput, background: area.inServiceArea ? C.paper : C.sand }}
             />
             <p style={{ fontFamily: F.body, fontSize: 11, color: C.mink, marginTop: 5 }}>
-              Your pickup address is private and never shown to buyers. You decide if and when to share it.
+              Private. You get to share your pickup address with the buyer.
             </p>
           </Field>
           <Field label="Accepted payment methods">

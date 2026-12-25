@@ -894,7 +894,7 @@ button.dy-banner-pill:not(:disabled):active {
    (white text 7.3:1); the focus ring is the site's global one. */
 .dy-so-btn--filled:not(:disabled):hover { background: #9A3412 !important; }
 .dy-so-btn:not(:disabled):active { transform: scale(0.98); }
-/* The Overview's outlined buttons (Needs Your Attention rows, and the hero's
+/* The Overview's outlined buttons (Needs attention rows, and the hero's
    "Share my listings" / "View My Items"): outlined at rest, filled with the seller
    orange on hover (white on #C2410C, 5.2:1), darker when pressed (white on
    #9A3412, 7.3:1). Hover only where a pointer can hover, so a tap doesn't
@@ -914,7 +914,7 @@ button.dy-banner-pill:not(:disabled):active {
 .dy-so-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .dy-so-chevron:hover { background: #FFF4EC !important; }
 .dy-so-card { transition: border-color 150ms, box-shadow 150ms; }
-/* Needs your attention (components/seller-overview/SellerOverview.tsx): the
+/* Needs attention (components/seller-overview/SellerOverview.tsx): the
    soft-green pill under each row; in a narrow card its short words. */
 .dy-so-att { container-type: inline-size; }
 .dy-so-pill { display: inline-flex; align-items: center; justify-content: center; gap: 8px; max-width: 100%; min-height: 44px; padding: 0 18px; border: none; border-radius: 999px; background: #E3F4E1; color: #166534; font-family: var(--font-instrument-sans), -apple-system, BlinkMacSystemFont, sans-serif; font-size: 15px; font-weight: 700; white-space: nowrap; cursor: pointer; transition: background-color 150ms; }

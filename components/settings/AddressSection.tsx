@@ -26,6 +26,7 @@ import {
 } from "@/lib/barrhaven";
 import { ErrorBanner, Field, Input, DISABLED_TEXT, useFieldIds } from "./SettingsFields";
 import { ServiceAreaNote } from "./ServiceAreaNote";
+import { neighbourhoodLabel } from "@/lib/neighbourhoodLabel";
 
 export interface AddressUser {
   postalCode?: string | null;
@@ -192,7 +193,8 @@ export default function AddressSection({ user, seller, onSuccess, frameStyle, he
     await save();
   }
 
-  const hood = savedHood?.name ?? user?.neighborhood ?? null;
+  // The summary shows "Barrhaven" for the catch-all; the picker keeps the full name.
+  const hood = neighbourhoodLabel(savedHood?.name ?? user?.neighborhood);
   const rows: Array<[string, string]> = [
     ...(seller ? [["Pickup address", user?.defaultPickupAddress?.trim() || "Not set"] as [string, string]] : []),
     ["Postal code", user?.postalCode ? formatPostalCode(user.postalCode) : "Not set"],
@@ -260,7 +262,7 @@ export default function AddressSection({ user, seller, onSuccess, frameStyle, he
           />
 
           {seller && (
-            <Field label="Pickup address" helper="Private. Only a buyer whose claim you accept sees it, in your chat.">
+            <Field label="Pickup address" helper="Private. You get to share your pickup address with the buyer.">
               <Input
                 value={street}
                 onChange={(e) => setStreet(e.target.value)}

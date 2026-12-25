@@ -7,6 +7,7 @@ import { useAuth } from "@/context/AuthContext";
 import { shortName, type ResolvedAvatar } from "@/lib/avatar";
 import { useClaimsVersion } from "@/context/useClaimsVersion";
 import { claimThreadsByItem } from "@/lib/claimThreads";
+import { neighbourhoodLabel } from "@/lib/neighbourhoodLabel";
 
 const BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
 
@@ -53,7 +54,7 @@ function toHomeItem(api: ApiItem): HomeItem {
     title:         api.title || "Item",
     price:         Number(api.price) || 0,
     photo:         api.photos?.find(Boolean) ?? null,
-    neighbourhood: api.seller?.neighborhood || "Nearby",
+    neighbourhood: neighbourhoodLabel(api.seller?.neighborhood) || "Nearby",
     sellerId:      api.seller?.id ?? null,
     sellerName:    shortName(api.seller?.name),
     sellerAvatar:  api.seller?.avatar ?? null,

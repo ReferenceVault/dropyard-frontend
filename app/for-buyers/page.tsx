@@ -11,8 +11,8 @@
 //     Shelf after the close (rolloverClosedDrops).
 //   - Shelf: claimable any day, also while a Drop is live (one buyer pool
 //     then); same claims, offers and pickups.
-//   - Ask = public Q&A on the listing; a saved item's seller can be messaged
-//     privately (Messages, new message from saved items).
+//   - Ask = public Q&A on the listing. A private chat with the seller starts
+//     with a claim or an offer (POST /api/conversations refuses without one).
 //   - An unanswered claim or offer closes after 36 hours (PROPOSED_TTL_MS).
 //   - After acceptance: time agreed in the chat, the seller sends the pickup
 //     address there (never before), the buyer pays the seller at pickup.
@@ -84,8 +84,8 @@ export default function ForBuyersPage() {
         steps={[
           { title: "Browse and save", Icon: Search,
             text: "See what your neighbours have listed, filter by neighbourhood, and save anything you like." },
-          { title: "Ask or message", Icon: MessageCircle,
-            text: "Ask a question on the listing (the answer is public), or message the seller privately about an item you saved." },
+          { title: "Ask a question", Icon: MessageCircle,
+            text: "Ask a question on the listing (the answer is public). Once you claim or make an offer, you can chat privately with the seller." },
           { title: "Claim or offer", Icon: Tag,
             text: "Claim at the listed price or offer your own. The seller has 36 hours to accept, counter or decline." },
           { title: "Pick up and pay", Icon: MapPin,

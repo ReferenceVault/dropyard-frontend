@@ -8,6 +8,7 @@ import { ItemShareButton } from "@/components/share/ItemShareButton";
 import { shortName, type ResolvedAvatar } from "@/lib/avatar";
 import { categoryLabel } from "@/lib/categories";
 import { ogVersion } from "@/lib/ogImage";
+import { neighbourhoodLabel } from "@/lib/neighbourhoodLabel";
 
 /**
  * BUG-085 — public per-item page.
@@ -78,7 +79,8 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   }
 
   const title = `${item.title} · ${priceLabel(item.price)} on DropYard`;
-  const where = item.seller?.neighborhood ? ` in ${item.seller.neighborhood}` : "";
+  const sellerHood = neighbourhoodLabel(item.seller?.neighborhood);
+  const where = sellerHood ? ` in ${sellerHood}` : "";
   const description =
     item.status === "SOLD"
       ? `This item has been picked up. See what else is available${where} on DropYard.`
@@ -123,7 +125,7 @@ export default async function PublicItemPage({ params }: { params: Promise<{ id:
   // Public page (and the target of shared links): "First L.", never a full
   // surname, beside the seller's chosen profile picture.
   const sellerName = shortName(item.seller?.name);
-  const hood = item.seller?.neighborhood || item.seller?.zone;
+  const hood = neighbourhoodLabel(item.seller?.neighborhood) || item.seller?.zone;
 
   return (
     // Extra bottom padding: room between the Claim button / seller box and the
